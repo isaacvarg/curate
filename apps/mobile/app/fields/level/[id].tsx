@@ -1,5 +1,11 @@
 import { ORPCError } from "@orpc/client";
-import { type AttributeField, describeCondition, type Field, type FieldKind, type RatingField } from "@repo/shared";
+import {
+  type AttributeField,
+  describeCondition,
+  type Field,
+  type ObservationField,
+  ratingFieldsOn,
+} from "@repo/shared";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { ChevronDown, ChevronUp } from "lucide-react-native";
@@ -21,13 +27,15 @@ import {
 import { orpc, queryClient } from "@/lib/api";
 import { attributeTypes } from "@/lib/attribute";
 import { errorMessage } from "@/lib/errors";
-import { moveItem, orderAfterMove } from "@/lib/order";
+import { describeObservation } from "@/lib/observation";
+import { type FieldGroup, orderAfterMove } from "@/lib/order";
 import { describeScale } from "@/lib/verdict-settings";
 import { spacing } from "@/theme";
 
 // A Level's Fields: the Verdict at the top (always there, never a Field), then
-// its Rating fields and its Attributes, which can be added, opened to edit, and
-// reordered.
+// its overall Rating fields, its Session form (session Rating fields when it
+// has its own form, and Observations either way) and its Attributes, which
+// can be added, opened to edit, and reordered.
 export default function LevelFields() {
   const { id, collectionId } = useLocalSearchParams<{ id: string; collectionId: string }>();
   const router = useRouter();
@@ -66,11 +74,15 @@ export default function LevelFields() {
 
   const all = fields.data;
   const attributes = all.filter((f): f is AttributeField => f.kind === "attribute");
-  const ratingFields = all.filter((f): f is RatingField => f.kind === "rating");
-  // Reordering moves a field among those of its own kind; field.reorder wants
-  // every Field at the Level, so the other kind keeps its slots.
-  const move = (kind: FieldKind, index: number, direction: 1 | -1) =>
-    reorder.mutate({ levelId: id, ids: orderAfterMove(all, kind, index, direction) });
+  const ratingFields = ratingFieldsOn(all, "overall");
+  const sessionRatingFields = ratingFieldsOn(all, "session");
+  const observations = all.filter((f): f is ObservationField => f.kind === "observation");
+  const ownForm = level.sessionForm.mode === "own";
+  // Reordering moves a field among those of its own list; field.reorder wants
+  // every Field at the Level, so the other lists keep their slots.
+  const move = (group: FieldGroup, index: number, direction: 1 | -1) =>
+    reorder.mutate({ levelId: id, ids: orderAfterMove(all, group, index, direction) });
+  const editLevel = () => router.push({ pathname: "/collections/levels/[id]", params: { id: collectionId } });
 
   return (
     <Screen>
@@ -79,11 +91,7 @@ export default function LevelFields() {
         <Card>
           <Text variant="ui-strong">{level.overallVerdict.name}</Text>
           <Hint>{describeScale(level.overallVerdict.scale)}. Every Item gets one, and it can't be removed.</Hint>
-          <Button
-            variant="text"
-            title="Edit Verdict"
-            onPress={() => router.push({ pathname: "/collections/levels/[id]", params: { id: collectionId } })}
-          />
+          <Button variant="text" title="Edit Verdict" onPress={editLevel} />
         </Card>
       </Section>
 
@@ -93,7 +101,7 @@ export default function LevelFields() {
           rates for themself.
         </Hint>
         <FieldList
-          kind="rating"
+          group="rating"
           fields={ratingFields}
           allFields={all}
           levelId={id}
@@ -110,10 +118,76 @@ export default function LevelFields() {
         />
       </Section>
 
+      <Section title="Session form">
+        <Card>
+          <Text variant="ui-strong">
+            {level.sessionForm.mode === "own"
+              ? `Its own: ${level.sessionForm.verdict.name}, ${describeScale(level.sessionForm.verdict.scale)}`
+              : "Same as Overall"}
+          </Text>
+          <Hint>
+            {ownForm
+              ? "Each Participant in a Session gives this Session Verdict and the session Rating fields below."
+              : `Each Participant in a Session gives the ${level.overallVerdict.name} Verdict and the Rating fields above.`}
+          </Hint>
+          <Button variant="text" title="Change Session form" onPress={editLevel} />
+        </Card>
+      </Section>
+
+      {ownForm || sessionRatingFields.length > 0 ? (
+        <Section title="Session Rating fields">
+          <Hint>
+            {ownForm
+              ? "Aspects each Participant rates for one Session, such as how tense tonight's game was."
+              : "Not asked while the Session form is the same as Overall. They come back if it gets its own form again."}
+          </Hint>
+          <FieldList
+            group="sessionRating"
+            fields={sessionRatingFields}
+            allFields={all}
+            levelId={id}
+            emptyText="No session Rating fields yet."
+            detail={(field) => describeScale(field.scale)}
+            reordering={reordering}
+            busy={reorder.isPending}
+            onMove={move}
+          />
+          {ownForm ? (
+            <Button
+              variant="secondary"
+              title="Add session Rating field"
+              onPress={() =>
+                router.push({ pathname: "/fields/new", params: { levelId: id, kind: "rating", form: "session" } })
+              }
+            />
+          ) : null}
+        </Section>
+      ) : null}
+
+      <Section title="Observations">
+        <Hint>What each Participant noticed in a Session, such as nose and palate. They never count as a rating.</Hint>
+        <FieldList
+          group="observation"
+          fields={observations}
+          allFields={all}
+          levelId={id}
+          emptyText="No Observations yet."
+          detail={(field) => describeObservation(field.config)}
+          reordering={reordering}
+          busy={reorder.isPending}
+          onMove={move}
+        />
+        <Button
+          variant="secondary"
+          title="Add Observation"
+          onPress={() => router.push({ pathname: "/fields/new", params: { levelId: id, kind: "observation" } })}
+        />
+      </Section>
+
       <Section title="Attributes">
         <Hint>Facts that describe each {level.name}, such as a Network or an Air date. Every Collection Member sees the same values.</Hint>
         <FieldList
-          kind="attribute"
+          group="attribute"
           fields={attributes}
           allFields={all}
           levelId={id}
@@ -131,7 +205,7 @@ export default function LevelFields() {
       </Section>
 
       <ErrorText>{reorder.error ? errorMessage(reorder.error, { fallback: "Couldn't reorder them." }) : null}</ErrorText>
-      {attributes.length > 1 || ratingFields.length > 1 ? (
+      {[attributes, ratingFields, sessionRatingFields, observations].some((list) => list.length > 1) ? (
         <Button
           variant="text"
           title={reordering ? "Done reordering" : "Reorder"}
@@ -142,10 +216,10 @@ export default function LevelFields() {
   );
 }
 
-// One kind of Field at the Level: rows that open the field to edit, or, while
+// One list of Fields at the Level: rows that open the field to edit, or, while
 // reordering, rows with up and down buttons.
 function FieldList<T extends Field>({
-  kind,
+  group,
   fields,
   allFields,
   levelId,
@@ -155,7 +229,7 @@ function FieldList<T extends Field>({
   busy,
   onMove,
 }: {
-  kind: FieldKind;
+  group: FieldGroup;
   fields: T[];
   // Every Field at the Level, which a condition's summary names.
   allFields: Field[];
@@ -164,7 +238,7 @@ function FieldList<T extends Field>({
   detail: (field: T) => string | undefined;
   reordering: boolean;
   busy: boolean;
-  onMove: (kind: FieldKind, index: number, direction: 1 | -1) => void;
+  onMove: (group: FieldGroup, index: number, direction: 1 | -1) => void;
 }) {
   if (fields.length === 0) return <EmptyText>{emptyText}</EmptyText>;
   if (reordering) {
@@ -182,13 +256,13 @@ function FieldList<T extends Field>({
               icon={ChevronUp}
               label={`Move ${field.name} up`}
               disabled={index === 0 || busy}
-              onPress={() => onMove(kind, index, -1)}
+              onPress={() => onMove(group, index, -1)}
             />
             <IconButton
               icon={ChevronDown}
               label={`Move ${field.name} down`}
               disabled={index === fields.length - 1 || busy}
-              onPress={() => onMove(kind, index, 1)}
+              onPress={() => onMove(group, index, 1)}
             />
           </View>
         ))}
