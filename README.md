@@ -15,9 +15,9 @@ Product docs start at [docs/product/README.md](docs/product/README.md). Vocabula
 Requires Node 26, pnpm (pinned in `mise.toml`) and Docker.
 
 ```bash
+cp apps/web/.env.example apps/web/.env   # before install: its postinstall runs prisma generate, which needs DATABASE_URL
 pnpm install
 pnpm infra:up                         # Postgres and rustfs from docker-compose.yml
-cp apps/web/.env.example apps/web/.env
 pnpm db:migrate
 pnpm dev:web                          # API on http://localhost:3000
 pnpm dev:mobile                       # Expo; press i or a for a simulator
