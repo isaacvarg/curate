@@ -7,6 +7,7 @@ import { ItemAttributes } from "@/components/attributes";
 import { AddItem, ItemList } from "@/components/items";
 import { Button, ErrorText, Loading, Screen, Section, Text } from "@/components/ui";
 import { OverallRatingControl } from "@/components/overall-rating";
+import { SessionHistory } from "@/components/sessions";
 import { orpc } from "@/lib/api";
 import type { ValueDraft } from "@/lib/attribute";
 import { visibleFieldsWithDrafts } from "@/lib/visibility";
@@ -103,6 +104,11 @@ export default function ItemScreen() {
           />
         </Section>
       ) : null}
+      <SessionHistory
+        itemId={id}
+        sessionCount={item.data.sessionCount}
+        lastSessionOn={item.data.lastSessionOn}
+      />
       {level ? (
         <Section title="Attributes">
           <ItemAttributes itemId={id} levelId={levelId} values={item.data.attributes}
