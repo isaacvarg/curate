@@ -48,6 +48,13 @@ import {
 } from "./level";
 import { idConflict } from "./offline";
 import { overallRatingSchema, ratingClearOverallInputSchema, ratingSetOverallInputSchema } from "./rating";
+import {
+  sessionIdInputSchema,
+  sessionListForItemInputSchema,
+  sessionSaveInputSchema,
+  sessionSchema,
+} from "./session";
+import { sessionIssueSchema } from "../session";
 
 // Every non-auth procedure requires a signed-in User and can fail with
 // UNAUTHORIZED, so all of them start from this base.
@@ -129,6 +136,9 @@ const fieldInUse = {
     data: fieldDeletePreviewSchema,
   },
 } as const;
+
+// A Session the caller can't see reads the same as a missing one.
+const sessionNotFound = { NOT_FOUND: { message: "Session not found." } } as const;
 
 export const userSchema = z.object({
   id: z.string(),
@@ -353,6 +363,31 @@ export const contract = {
     // Leaves the Item unrated by the caller: clears the Verdict and every
     // Rating field value. Clearing an unrated Item succeeds.
     clearOverall: authed.errors(itemNotFound).input(ratingClearOverallInputSchema).output(z.void()),
+  },
+  session: {
+    // Creates or replaces the whole Session with this phone-generated id:
+    // every part the save leaves out is removed. A save identical to the
+    // stored Session changes nothing, not even its revision, so replaying one
+    // is safe. Only the User who logged a Session can save it again.
+    save: authed
+      .errors({
+        ...itemNotFound,
+        INVALID_SESSION: {
+          message: "Only the Item's own child Items can be marked as used, each once.",
+          data: z.object({ issues: z.array(sessionIssueSchema) }),
+        },
+        // The id is another User's Session, or a Session of another Item.
+        SESSION_ID_TAKEN: { message: "That Session id is already used by another Session." },
+      })
+      .input(sessionSaveInputSchema)
+      .output(sessionSchema),
+    // Succeeds when the Session is already gone, so a replayed delete is safe.
+    // A Session the caller can't delete reads as missing and stays.
+    delete: authed.input(sessionIdInputSchema).output(z.void()),
+    get: authed.errors(sessionNotFound).input(sessionIdInputSchema).output(sessionSchema),
+    // Newest first (by day, then time, untimed last within a day, then when
+    // logged), including the Sessions of its parent where the Item was used.
+    listForItem: authed.errors(itemNotFound).input(sessionListForItemInputSchema).output(sessionSchema.array()),
   },
 };
 

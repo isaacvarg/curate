@@ -1,5 +1,5 @@
 import DateTimePicker, { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
-import { Calendar, Check, Plus } from "lucide-react-native";
+import { Calendar, Check, Clock, Plus } from "lucide-react-native";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Animated, Pressable, Switch, View } from "react-native";
 import {
@@ -280,7 +280,8 @@ export function Toggle({
   );
 }
 
-// A date, chosen with the platform picker: Android's dialog, or iOS's calendar shown under the field.
+// A date, or with `mode="time"` a time of day, chosen with the platform picker: Android's dialog, or
+// iOS's picker shown under the field.
 export function DateInput({
   label,
   value,
@@ -288,6 +289,7 @@ export function DateInput({
   placeholder = "Not set",
   minimumDate,
   maximumDate,
+  mode = "date",
 }: {
   label: string;
   value: Date | null;
@@ -295,16 +297,22 @@ export function DateInput({
   placeholder?: string;
   minimumDate?: Date;
   maximumDate?: Date;
+  mode?: "date" | "time";
 }) {
   const { colors, dark } = useTheme();
   const [open, setOpen] = useState(false);
-  const shown = value ? value.toLocaleDateString(undefined, { dateStyle: "medium" }) : placeholder;
+  const shown = value
+    ? mode === "time"
+      ? value.toLocaleTimeString(undefined, { timeStyle: "short" })
+      : value.toLocaleDateString(undefined, { dateStyle: "medium" })
+    : placeholder;
+  const FieldIcon = mode === "time" ? Clock : Calendar;
 
   const press = () => {
     if (process.env.EXPO_OS === "android") {
       DateTimePickerAndroid.open({
         value: value ?? new Date(),
-        mode: "date",
+        mode,
         minimumDate,
         maximumDate,
         onChange: (event, date) => event.type === "set" && date && onChange(date),
@@ -340,13 +348,13 @@ export function DateInput({
         <Text variant="body" tone={value ? "ink" : "ink-faint"}>
           {shown}
         </Text>
-        <Calendar size={icon.inline} strokeWidth={icon.stroke} color={colors["ink-muted"]} />
+        <FieldIcon size={icon.inline} strokeWidth={icon.stroke} color={colors["ink-muted"]} />
       </Pressable>
       {open ? (
         <DateTimePicker
           value={value ?? new Date()}
-          mode="date"
-          display="inline"
+          mode={mode}
+          display={mode === "time" ? "spinner" : "inline"}
           themeVariant={dark ? "dark" : "light"}
           accentColor={colors.primary}
           minimumDate={minimumDate}

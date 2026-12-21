@@ -5,8 +5,8 @@ import {
   type Field,
   type FieldValue,
   type ItemDeletePreview,
+  type ItemSearchEntry,
   type ItemSearchSort,
-  type ItemSummary,
   type ItemValues,
   type RatingValue,
   toUnitInterval,
@@ -22,6 +22,7 @@ import { authed } from "./orpc";
 import { attributeValuesOf, expressionLevelOf, type FieldRow, toField } from "./field";
 import { lockCollection, lockLevelForValueWrite, overallVerdictScaleOf } from "./level";
 import { ownOverallRating, ownOverallRatingSelect, ownOverallVerdict, ownOverallVerdictSelect } from "./rating";
+import { noSessions, sessionStatsOf } from "./session";
 
 const itemSummarySelect = { id: true, name: true, levelId: true, parentId: true } as const;
 
@@ -118,7 +119,8 @@ async function searchItems(
     orderBy: itemOrder,
   });
 
-  const matches: { summary: ItemSummary; key: SortKey }[] = [];
+  const stats = await sessionStatsOf(db, rows.map((row) => row.id));
+  const matches: { summary: ItemSearchEntry; key: SortKey }[] = [];
   for (const row of rows) {
     const [own] = row.overallRatings;
     const values: ItemValues = {
@@ -144,6 +146,7 @@ async function searchItems(
         levelId: row.levelId,
         parentId: row.parentId,
         overallRating: ownOverallVerdict(row.overallRatings),
+        ...(stats.get(row.id) ?? noSessions),
       },
       key,
     });
@@ -292,6 +295,7 @@ export const item = {
           },
           breadcrumb: await breadcrumbOf(tx, item.parentId),
           childCount: _count.children,
+          ...((await sessionStatsOf(tx, [item.id])).get(item.id) ?? noSessions),
           attributes,
           fields,
         };

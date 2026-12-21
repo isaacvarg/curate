@@ -22,6 +22,7 @@ model User {
   accounts              Account[]
   collectionMemberships CollectionMember[]
   overallRatings        OverallRating[]
+  loggedSessions        Session[]
 
   @@map("user")
 }
@@ -158,6 +159,8 @@ model Item {
   children            Item[]           @relation("ItemChildren")
   overallRatings      OverallRating[]
   attributeValues     AttributeValue[]
+  sessions            Session[]
+  usedInSessions      SessionUsedItem[]
   name                String
   // Items are listed by this. It defaults to creation order, so Episode 2
   // never comes before Episode 1; bulk creation of numbered children (a
@@ -167,6 +170,9 @@ model Item {
   updatedAt           DateTime         @updatedAt
 
   @@unique([id, collectionId, levelPosition])
+  // Target of SessionUsedItem's composite foreign key, so the database checks
+  // that a used Item is a direct child of the Session's Item.
+  @@unique([id, parentId])
   // Target of AttributeValue's composite foreign key, so the database checks
   // that a value sits on an Item at its Field's Level.
   @@unique([id, levelId])
@@ -291,4 +297,49 @@ model AttributeValue {
   @@unique([itemId, fieldId])
   @@index([fieldId])
   @@map("attribute_value")
+}
+
+// Sessions (spec #5). The table isn't "session": Better Auth's AuthSession has
+// that name.
+
+// A logged occurrence of experiencing an Item. The id is generated on the
+// phone, so a save replayed after a dropped connection finds the same row
+// (session.save replaces it whole). occurredOn and occurredAt are the day and
+// optional time the phone showed, with no time zone.
+model Session {
+  id          String            @id
+  itemId      String
+  item        Item              @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  loggedById  String
+  loggedBy    User              @relation(fields: [loggedById], references: [id], onDelete: Cascade)
+  occurredOn  DateTime          @db.Date
+  occurredAt  DateTime?         @db.Time(0)
+  notes       String            @default("")
+  // Goes up by one with each save that changes something.
+  revision    Int               @default(1)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  usedItems   SessionUsedItem[]
+
+  // Target of SessionUsedItem's composite foreign key.
+  @@unique([id, itemId])
+  @@index([itemId, occurredOn])
+  @@index([loggedById])
+  @@map("item_session")
+}
+
+// A direct child Item used alongside the Session's Item, such as an
+// expansion. parentId is a copy of the Session's Item, which the two composite
+// foreign keys force to be the used Item's parent.
+model SessionUsedItem {
+  sessionId String
+  session   Session  @relation(fields: [sessionId, parentId], references: [id, itemId], onDelete: Cascade)
+  itemId    String
+  item      Item     @relation(fields: [itemId, parentId], references: [id, parentId], onDelete: Cascade)
+  parentId  String
+  createdAt DateTime @default(now())
+
+  @@id([sessionId, itemId])
+  @@index([itemId])
+  @@map("session_used_item")
 }
