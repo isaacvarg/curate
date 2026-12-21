@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { SessionParticipantInput } from "./api/session";
+import { participantPersonId, type SessionParticipantInput } from "./api/session";
 import type { Field, FieldValue } from "./field";
 import { validateFieldValue } from "./field";
 import { visibleFields } from "./conditions";
@@ -19,6 +19,9 @@ export type SessionContext = {
   // The User logging the Session: in this slice, the only User who can take
   // part in it.
   loggerId: string;
+  // Ids of the logger's own Guests (all of them, or at least those the
+  // Session names): the only Guests who can take part.
+  guestIds: readonly string[];
   // The Item's Level, whose Session form the Participants fill in.
   level: { overallVerdict: Verdict; sessionForm: SessionForm };
   // The Level's Fields, in order.
@@ -36,7 +39,9 @@ export const sessionIssueSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("participantIdRepeated"), participantId: z.string() }),
   // The same person listed again; names the later Participant.
   z.object({ kind: z.literal("participantRepeated"), participantId: z.string() }),
-  // A User other than the logger: in this slice only the logger can take part.
+  // A User other than the logger, or a Guest that isn't one of the logger's
+  // own (another User's, or none at all; the two read the same): in this
+  // slice only the logger and their Guests can take part.
   z.object({ kind: z.literal("participantNotAllowed"), participantId: z.string() }),
   // A Verdict that isn't on the Session form's Verdict scale.
   z.object({ kind: z.literal("verdictOutOfScale"), participantId: z.string(), message: z.string() }),
@@ -74,6 +79,9 @@ export function validateSession(
   );
   const verdictSchema = ratingValueSchema(form.verdict.scale);
 
+  const guestIds = new Set(context.guestIds);
+  const allowed = (person: SessionParticipantInput["person"]) =>
+    person.type === "user" ? person.userId === context.loggerId : guestIds.has(person.guestId);
   const participantIds = new Set<string>();
   const people = new Set<string>();
   const participants = session.participants.map((participant) => {
@@ -82,7 +90,7 @@ export function validateSession(
     participantIds.add(participantId);
     const person = personKey(participant.person);
     if (people.has(person)) issues.push({ kind: "participantRepeated", participantId });
-    else if (participant.person.userId !== context.loggerId) issues.push({ kind: "participantNotAllowed", participantId });
+    else if (!allowed(participant.person)) issues.push({ kind: "participantNotAllowed", participantId });
     people.add(person);
     let verdict = participant.verdict;
     if (verdict !== null) {
@@ -113,7 +121,7 @@ export function validateSession(
 
 // One key per person, whatever the kind, for spotting repeats.
 function personKey(person: SessionParticipantInput["person"]): string {
-  return `${person.type}:${person.userId}`;
+  return `${person.type}:${participantPersonId(person)}`;
 }
 
 function usedItemIssues(usedItemIds: readonly string[], context: SessionContext): SessionIssue[] {

@@ -4,6 +4,7 @@ import { uuid } from "expo";
 import { Link, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import { View } from "react-native";
+import { GuestPicker } from "@/components/guest-picker";
 import { ConfirmDelete } from "@/components/manage";
 import { ParticipantCard } from "@/components/participants";
 import {
@@ -26,6 +27,9 @@ import { isUnavailableOffline } from "@/lib/query-cache";
 import {
   describeSessionCount,
   formatSessionTime,
+  guestIdsIn,
+  guestParticipant,
+  isLogger,
   loggerParticipant,
   parseSessionTime,
   type SessionDraft,
@@ -111,7 +115,8 @@ async function refreshAfterSessionChange() {
 
 // Logs a new Session (`isNew`) or edits one. Each save sends the whole
 // Session under its phone-generated `id`. `userId` is the signed-in User, the
-// logger: the only one who can take part in this slice.
+// logger: the only User who can take part in this slice, alongside any of
+// their Guests.
 export function SessionEditor({
   id,
   itemId,
@@ -143,6 +148,9 @@ export function SessionEditor({
   const level = collection.data?.levels.find((candidate) => candidate.id === item.data?.levelId);
   const form = level && item.data ? sessionFormFields(level, item.data.fields) : undefined;
   const visibleFieldIds = useMemo(() => new Set(item.data?.fields.map((field) => field.id)), [item.data]);
+  // For each Guest Participant's name.
+  const guests = useQuery(orpc.guest.list.queryOptions());
+  const guestNames = useMemo(() => new Map(guests.data?.map((guest) => [guest.id, guest.name])), [guests.data]);
 
   const save = useMutation(
     orpc.session.save.mutationOptions({
@@ -172,7 +180,9 @@ export function SessionEditor({
     }));
   const removeParticipant = (participantId: string) =>
     setDraft((current) => ({ ...current, participants: current.participants.filter((p) => p.id !== participantId) }));
-  const loggerTakesPart = draft.participants.some((p) => p.person.userId === userId);
+  const loggerTakesPart = draft.participants.some((p) => isLogger(p, userId));
+  const addGuest = (guestId: string) =>
+    setDraft((current) => ({ ...current, participants: [...current.participants, guestParticipant(uuid.v4(), guestId)] }));
 
   return (
     <>
@@ -229,16 +239,21 @@ export function SessionEditor({
         {form ? (
           <>
             {draft.participants.map((participant) => {
-              const isLogger = participant.person.userId === userId;
+              const logger = isLogger(participant, userId);
+              const title = logger
+                ? "You"
+                : participant.person.type === "guest"
+                  ? (guestNames.get(participant.person.guestId) ?? "Guest")
+                  : "Participant";
               return (
                 <ParticipantCard
                   key={participant.id}
-                  title={isLogger ? "You" : "Participant"}
+                  title={title}
                   participant={participant}
                   form={form}
                   onChange={updateParticipant}
                   onRemove={() => removeParticipant(participant.id)}
-                  removeTitle={isLogger ? "Remove yourself" : "Remove"}
+                  removeTitle={logger ? "Remove yourself" : `Remove ${title}`}
                 />
               );
             })}
@@ -256,6 +271,7 @@ export function SessionEditor({
                 <Hint>Leave yourself out when you weren't there, such as a game your kids played.</Hint>
               </>
             )}
+            <GuestPicker taking={guestIdsIn(draft)} onAdd={addGuest} />
           </>
         ) : (item.error && !item.data) || (collection.error && !collection.data) ? (
           <ErrorText>Couldn't load the Session form.</ErrorText>

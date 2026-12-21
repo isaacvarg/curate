@@ -1,11 +1,14 @@
+import type { Session } from "@repo/shared";
 import { describe, expect, it } from "vitest";
 import {
   describeSessionCount,
+  guestParticipant,
   loggerParticipant,
   newSessionDraft,
   parseSessionTime,
   sessionDraftOf,
   setParticipantValue,
+  startingParticipants,
   toSessionSave,
 } from "./session";
 
@@ -38,6 +41,52 @@ describe("loggerParticipant", () => {
   });
 });
 
+describe("guestParticipant", () => {
+  it("is the Guest with nothing recorded yet", () => {
+    expect(guestParticipant("p1", "sam")).toEqual({
+      id: "p1",
+      person: { type: "guest", guestId: "sam" },
+      verdict: null,
+      fields: {},
+      notes: "",
+    });
+  });
+});
+
+describe("startingParticipants", () => {
+  const ids = () => {
+    let n = 0;
+    return () => `new-${++n}`;
+  };
+
+  it("is the logger alone when they've logged no Session in the Collection", () => {
+    expect(startingParticipants(null, me, ids())).toEqual([loggerParticipant(me)]);
+  });
+
+  it("is the people of the last Session, in order, each under a new id with nothing recorded", () => {
+    const defaults = [
+      { type: "guest" as const, id: "sam", name: "Sam" },
+      { type: "user" as const, id: "me", name: "Isa" },
+      { type: "guest" as const, id: "bea", name: "Bea" },
+    ];
+    expect(startingParticipants(defaults, me, ids())).toEqual([
+      guestParticipant("new-1", "sam"),
+      loggerParticipant(me),
+      guestParticipant("new-2", "bea"),
+    ]);
+  });
+
+  it("leaves the logger out when the last Session did", () => {
+    expect(startingParticipants([{ type: "guest", id: "sam", name: "Sam" }], me, ids())).toEqual([
+      guestParticipant("new-1", "sam"),
+    ]);
+  });
+
+  it("leaves out any other User, who can't take part in this slice", () => {
+    expect(startingParticipants([{ type: "user", id: "someone", name: "Someone" }], me, ids())).toEqual([]);
+  });
+});
+
 describe("setParticipantValue", () => {
   const participant = loggerParticipant(me);
 
@@ -55,7 +104,7 @@ describe("setParticipantValue", () => {
 
 describe("sessionDraftOf and toSessionSave", () => {
   it("turns a saved Session into a draft and back into the same save", () => {
-    const session = {
+    const session: Session = {
       id: "0193f0e2-7b1c-4f00-8a00-000000000001",
       item: { id: "wingspan", name: "Wingspan" },
       occurredOn: "2026-12-18",
@@ -65,10 +114,17 @@ describe("sessionDraftOf and toSessionSave", () => {
       participants: [
         {
           id: me.participantId,
-          person: { type: "user" as const, id: "me", name: "Isa" },
+          person: { type: "user", id: "me", name: "Isa" },
           verdict: 4,
           fields: { fun: 5, nose: ["oak"] },
           notes: "Close game",
+        },
+        {
+          id: "0193f0e2-7b1c-4f00-8a00-0000000000bb",
+          person: { type: "guest", id: "sam", name: "Sam" },
+          verdict: 2,
+          fields: {},
+          notes: "",
         },
       ],
       revision: 3,
@@ -89,6 +145,7 @@ describe("sessionDraftOf and toSessionSave", () => {
           fields: { fun: 5, nose: ["oak"] },
           notes: "Close game",
         },
+        guestParticipant("0193f0e2-7b1c-4f00-8a00-0000000000bb", "sam", { verdict: 2 }),
       ],
     });
   });

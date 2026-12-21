@@ -24,6 +24,7 @@ model User {
   overallRatings        OverallRating[]
   loggedSessions        Session[]
   sessionParticipations SessionParticipant[]
+  guests                Guest[]
 
   @@map("user")
 }
@@ -363,16 +364,39 @@ model SessionUsedItem {
   @@map("session_used_item")
 }
 
+// A named person who isn't a User, in its owner's reusable list and seen only
+// by them. The id is generated on the phone. nameKey is guestNameKey(name)
+// from @repo/shared, so an owner's Guest names are unique ignoring case.
+model Guest {
+  id           String               @id
+  ownerId      String
+  owner        User                 @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name         String
+  nameKey      String
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+  participants SessionParticipant[]
+
+  @@unique([ownerId, nameKey])
+  @@map("guest")
+}
+
 // A person taking part in a Session, with what they recorded on the Level's
-// Session form. The id is generated on the phone. In this slice the only
-// Participant is a User, the logger (hand-written CHECK
-// session_participant_person_check); Guests come next.
+// Session form. The id is generated on the phone. Exactly one of userId and
+// guestId is set (hand-written CHECK session_participant_person_check). In
+// this slice the only User who takes part is the logger, and a Guest is one of
+// the logger's own.
 model SessionParticipant {
   id            String                    @id
   sessionId     String
   session       Session                   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   userId        String?
   user          User?                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // NoAction, checked at the end of the statement: a Guest in a Session can't
+  // be deleted on its own, but deleting its owner (whose Sessions go too)
+  // still works.
+  guestId       String?
+  guest         Guest?                    @relation(fields: [guestId], references: [id], onDelete: NoAction)
   // The order the save listed them in.
   position      Int
   // On the Session form's Verdict scale: the Session Verdict's in "own" mode,
@@ -386,7 +410,9 @@ model SessionParticipant {
   updatedAt     DateTime                  @updatedAt
 
   @@unique([sessionId, userId])
+  @@unique([sessionId, guestId])
   @@index([userId])
+  @@index([guestId])
   @@map("session_participant")
 }
 

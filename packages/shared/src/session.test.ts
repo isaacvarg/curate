@@ -49,6 +49,7 @@ function context(overrides: Partial<SessionContext> = {}): SessionContext {
   return {
     childItemIds: ["european", "oceania"],
     loggerId: "me",
+    guestIds: ["sam", "bea"],
     level: { overallVerdict, sessionForm: { mode: "sameAsOverall" } },
     fields,
     attributes: { peated: false },
@@ -204,6 +205,36 @@ describe("validateSession: who takes part", () => {
   it("rejects a User other than the logger", () => {
     const sam = me({ id: again, person: { type: "user", userId: "sam" } });
     expect(validateSession(withParticipants(me(), sam), context())).toEqual({
+      success: false,
+      issues: [{ kind: "participantNotAllowed", participantId: again }],
+    });
+  });
+
+  it("accepts the logger's own Guests alongside the logger", () => {
+    const sam = me({ id: again, person: { type: "guest", guestId: "sam" } });
+    const bea = me({ id: "00000000-0000-4000-8000-000000000003", person: { type: "guest", guestId: "bea" } });
+    expect(validateSession(withParticipants(me(), sam, bea), context())).toMatchObject({ success: true });
+  });
+
+  it("rejects the same Guest twice in one Session, naming the second", () => {
+    const sam = me({ person: { type: "guest", guestId: "sam" } });
+    const samAgain = me({ id: again, person: { type: "guest", guestId: "sam" } });
+    expect(validateSession(withParticipants(sam, samAgain), context())).toEqual({
+      success: false,
+      issues: [{ kind: "participantRepeated", participantId: again }],
+    });
+  });
+
+  it("tells a Guest from a User with the same id", () => {
+    const guestMe = me({ id: again, person: { type: "guest", guestId: "me" } });
+    expect(validateSession(withParticipants(me(), guestMe), context({ guestIds: ["me"] }))).toMatchObject({
+      success: true,
+    });
+  });
+
+  it("rejects a Guest that isn't one of the logger's own", () => {
+    const stranger = me({ id: again, person: { type: "guest", guestId: "someone-elses" } });
+    expect(validateSession(withParticipants(me(), stranger), context())).toEqual({
       success: false,
       issues: [{ kind: "participantNotAllowed", participantId: again }],
     });
