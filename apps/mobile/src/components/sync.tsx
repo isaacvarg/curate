@@ -3,7 +3,7 @@ import Storage from "expo-sqlite/kv-store";
 import { createContext, type ReactNode, useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { Hint } from "@/components/ui";
 import { api, queryClient } from "@/lib/api";
-import type { OutboxStorage } from "@/lib/outbox";
+import type { EntryStatus, OutboxStorage } from "@/lib/outbox";
 import { plural } from "@/lib/plural";
 import { type Change, openSync, type Sync, syncCounts } from "@/lib/sync";
 
@@ -59,6 +59,15 @@ export function useSyncChanges(): readonly Change[] {
     sync?.subscribe ?? noSubscription,
     () => sync?.changes() ?? noChanges,
   );
+}
+
+// How a row says its change hasn't reached the server yet: waiting to send,
+// on hold behind a change the server refused (a new Guest or Item it uses),
+// or refused itself.
+export function syncBadge(status: EntryStatus | undefined): string | undefined {
+  if (status === "needs-attention") return "Needs attention";
+  if (status === "held") return "On hold";
+  return status ? "Not yet synced" : undefined;
 }
 
 // "2 changes not yet synced", when any are waiting, and how many the server

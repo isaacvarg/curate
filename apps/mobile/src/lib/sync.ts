@@ -1,11 +1,20 @@
 // Writes made on the phone that wait in the outbox until the server has them,
-// and how they show meanwhile: Session saves and deletes, logged with or
-// without a connection. Each write is checked on the phone first, shows at
+// and how they show meanwhile: Session saves and deletes, new Guests and
+// quickly added Items, made with or without a connection. Each write is checked on the phone first, shows at
 // once on top of what the server last sent ("pending" until acknowledged),
 // and is sent in order when the phone is online.
 import type { ContractRouterClient } from "@orpc/contract";
 import {
+  type BreadcrumbEntry,
   type Contract,
+  type Field,
+  type Guest,
+  type GuestUpsertInput,
+  guestUpsertInputSchema,
+  type Item,
+  type ItemCreateInput,
+  itemCreateInputSchema,
+  type ItemSummary,
   type Session,
   type SessionContext,
   type SessionIssue,
@@ -15,6 +24,7 @@ import {
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { errorMessage, rejectionKind } from "./errors";
+import { withGuest } from "./guest";
 import {
   type EntryStatus,
   type Mutation,
@@ -24,9 +34,20 @@ import {
   type RetryPolicy,
 } from "./outbox";
 
+// A new Item as queued: what's sent, and the ancestors to show it under
+// until the server has it.
+export interface ItemCreation {
+  create: ItemCreateInput & { id: string };
+  breadcrumb: BreadcrumbEntry[];
+}
+
 // What a queued write carries. A save keeps the Session as the phone shows
 // it until the server sends its own.
-export type SyncInput = { save: SessionSaveInput; shown: Session } | { id: string };
+export type SyncInput =
+  | { save: SessionSaveInput; shown: Session }
+  | { id: string }
+  | ItemCreation
+  | { guest: GuestUpsertInput };
 
 // One write not yet acknowledged, in the order it was made.
 export interface Change {
@@ -38,6 +59,20 @@ export interface Change {
 // A Session as shown: the server's, or the phone's version of it while a
 // change to it waits (`sync` says how it's going).
 export type ShownSession = Session & { sync?: EntryStatus };
+
+// An Item in a list as shown: the server's, or one created on the phone that
+// the server doesn't have yet (`sync` says how it's going).
+export type ShownItemSummary = ItemSummary & { sync?: EntryStatus };
+
+// An Item as shown: the server's, or one created on the phone that the
+// server doesn't have yet. That one has no Attributes, so its `fields` are
+// the Level's that show with none set, left for the screen to work out from
+// the Level's fields (undefined here).
+export type ShownItem = Omit<Item, "fields"> & { fields?: Field[]; sync?: EntryStatus };
+
+// A Guest as shown: the server's, or one made on the phone that the server
+// doesn't have yet.
+export type ShownGuest = Guest & { sync?: EntryStatus };
 
 // Whether the phone is online, and a way to hear when that changes. TanStack
 // Query's onlineManager is one.
@@ -88,6 +123,14 @@ export async function openSync({
     ]);
   }
 
+  // Puts the Item the server made into the list it was added to, where the
+  // phone showed it, then refetches the lists and counts it changes.
+  async function itemAcknowledged(create: ItemCreateInput, item: ItemSummary) {
+    const listKey = orpc.item.list.queryKey({ input: { collectionId: create.collectionId, parentId: create.parentId } });
+    queryClient.setQueryData<ItemSummary[]>(listKey, (list) => list && withItem(list, item));
+    await queryClient.invalidateQueries({ queryKey: orpc.item.key() });
+  }
+
   async function send(mutation: Mutation<SyncInput>) {
     if (mutation.kind === "session.save") {
       const saved = await client.session.save((mutation.input as { save: SessionSaveInput }).save);
@@ -95,6 +138,15 @@ export async function openSync({
     } else if (mutation.kind === "session.delete") {
       await client.session.delete({ id: mutation.recordId });
       void acknowledged(mutation.recordId, undefined);
+    } else if (mutation.kind === "item.create") {
+      const { create } = mutation.input as ItemCreation;
+      const item = await client.item.create(create);
+      void itemAcknowledged(create, item);
+    } else if (mutation.kind === "guest.upsert") {
+      const guest = await client.guest.upsert((mutation.input as { guest: GuestUpsertInput }).guest);
+      // Only a list loaded before holds every Guest; a partial one would hide the rest.
+      queryClient.setQueryData<Guest[]>(orpc.guest.list.queryKey(), (list) => list && withGuest(list, guest));
+      void queryClient.invalidateQueries({ queryKey: orpc.guest.key() });
     }
   }
 
@@ -152,6 +204,34 @@ export async function openSync({
     async deleteSession(id: string): Promise<void> {
       await outbox.enqueue({ kind: "session.delete", recordId: id, input: { id } });
       void outbox.flush();
+    },
+    // Checks the new Item (a name, and where it goes) and, if it passes,
+    // queues its create and shows it at once under `breadcrumb`. It waits
+    // behind any queued create of its parent.
+    async createItem(
+      create: ItemCreateInput & { id: string },
+      { breadcrumb }: { breadcrumb: BreadcrumbEntry[] },
+    ): Promise<{ success: true } | { success: false; message: string }> {
+      const checked = itemCreateInputSchema.safeParse(create);
+      if (!checked.success) return { success: false, message: checked.error.issues[0]?.message ?? failedTo["item.create"] };
+      const parsed = { ...checked.data, id: create.id };
+      await outbox.enqueue({
+        kind: "item.create",
+        recordId: create.id,
+        refs: parsed.parentId === undefined ? [] : [parsed.parentId],
+        input: { create: parsed, breadcrumb },
+      });
+      void outbox.flush();
+      return { success: true };
+    },
+    // Checks the Guest's name and, if it passes, queues the Guest under its
+    // phone-generated id, so a Session taking them part waits behind it.
+    async upsertGuest(guest: GuestUpsertInput): Promise<{ success: true } | { success: false; message: string }> {
+      const checked = guestUpsertInputSchema.safeParse(guest);
+      if (!checked.success) return { success: false, message: failedTo["guest.upsert"] };
+      await outbox.enqueue({ kind: "guest.upsert", recordId: checked.data.id, input: { guest: checked.data } });
+      void outbox.flush();
+      return { success: true };
     },
     // Writes not yet acknowledged, in order. The same array until they change.
     changes(): readonly Change[] {
@@ -246,6 +326,67 @@ export function sessionShown(
     } else if (mutation.kind === "session.delete") {
       shown = { session: undefined, deleted: true };
     }
+  }
+  return shown;
+}
+
+// `list` with `item` in it: in its place if it's there, else last (Items
+// list in creation order unless sorted otherwise).
+function withItem<T extends ItemSummary>(list: readonly T[], item: T): T[] {
+  return list.some((i) => i.id === item.id) ? list.map((i) => (i.id === item.id ? item : i)) : [...list, item];
+}
+
+// The Items under `parentId` in a Collection (its top Level when there's no
+// parent) as the server last sent them, followed by those created on the
+// phone that it doesn't have yet.
+export function itemsShown(
+  collectionId: string,
+  parentId: string | undefined,
+  list: readonly ItemSummary[],
+  changes: readonly Change[],
+): ShownItemSummary[] {
+  let shown: ShownItemSummary[] = [...list];
+  for (const { mutation, status } of changes) {
+    if (mutation.kind !== "item.create") continue;
+    const { create } = mutation.input as ItemCreation;
+    if (create.collectionId !== collectionId || create.parentId !== parentId) continue;
+    shown = withItem(shown, { ...summaryOf(create), sync: status });
+  }
+  return shown;
+}
+
+// Item `id` as the server last sent it (undefined if not loaded), or, while
+// its create waits, as created on the phone: unrated, with nothing logged and
+// no children the server has.
+export function itemShown(id: string, item: Item | undefined, changes: readonly Change[]): ShownItem | undefined {
+  const change = changes.find((c) => c.mutation.kind === "item.create" && c.mutation.recordId === id);
+  if (!change) return item;
+  const { create, breadcrumb } = change.mutation.input as ItemCreation;
+  return {
+    ...summaryOf(create),
+    overallRating: null,
+    collectionId: create.collectionId,
+    breadcrumb,
+    sessionCount: 0,
+    lastSessionOn: null,
+    childCount: 0,
+    attributes: {},
+    sync: change.status,
+  };
+}
+
+// How a new Item shows in lists before the server has it: unrated.
+function summaryOf(create: ItemCreation["create"]): ItemSummary {
+  return { id: create.id, name: create.name, levelId: create.levelId, parentId: create.parentId ?? null, overallRating: null };
+}
+
+// The User's Guests as the server last sent them, with those made on the
+// phone that it doesn't have yet, in the list's order (name ignoring case).
+export function guestsShown(list: readonly Guest[], changes: readonly Change[]): ShownGuest[] {
+  let shown: ShownGuest[] = [...list];
+  for (const { mutation, status } of changes) {
+    if (mutation.kind !== "guest.upsert") continue;
+    shown = withGuest(shown, { ...(mutation.input as { guest: GuestUpsertInput }).guest, sync: status });
   }
   return shown;
 }

@@ -29,10 +29,12 @@ export {
   type ItemSearchEntry,
   type ItemSearchResult,
   type ItemSearchSort,
+  type ItemCreateInput,
+  itemCreateInputSchema,
   type ItemSummary,
   SEARCH_PAGE_SIZE_MAX,
 } from "./api/item";
-export { type Guest, guestNameKey, guestNameSchema, type GuestUpsertInput } from "./api/guest";
+export { type Guest, guestNameKey, guestNameSchema, type GuestUpsertInput, guestUpsertInputSchema } from "./api/guest";
 export { clientIdSchema, idConflict, type RejectionKind, rejectionKind } from "./api/offline";
 export type { OverallRating, OverallVerdict, RatingFieldValues } from "./api/rating";
 export {

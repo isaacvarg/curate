@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { uuid } from "expo";
 import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
+import { useShownItem } from "@/components/items";
 import { SessionEditor } from "@/components/sessions";
 import { Loading, Screen } from "@/components/ui";
 import { orpc } from "@/lib/api";
@@ -19,8 +20,8 @@ export default function NewSession() {
   const userId = authClient.useSession().data?.user.id ?? "";
   const [id] = useState(() => uuid.v4());
   const [logger] = useState(() => ({ participantId: uuid.v4(), userId }));
-  const item = useQuery(orpc.item.get.queryOptions({ input: { id: itemId } }));
-  const collectionId = item.data?.collectionId;
+  const { item: shownItem, query: item } = useShownItem(itemId);
+  const collectionId = shownItem?.collectionId;
   const defaults = useQuery({
     ...orpc.session.defaultParticipants.queryOptions({ input: { collectionId: collectionId ?? "" } }),
     enabled: collectionId !== undefined,
