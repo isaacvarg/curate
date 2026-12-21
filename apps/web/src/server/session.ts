@@ -1,4 +1,5 @@
 import {
+  participantPersonId,
   type Session,
   type SessionParticipant,
   type SessionParticipantInput,
@@ -8,7 +9,7 @@ import {
   visibleFields,
 } from "@repo/shared";
 import { Prisma } from "@/generated/prisma/client";
-import { findMemberItem, memberOf } from "./access";
+import { findMemberCollection, findMemberItem, memberOf } from "./access";
 import { prisma } from "./db";
 import { attributeValuesOf, expressionLevelOf } from "./field";
 import { lockLevelForValueWrite, toLevel } from "./level";
@@ -37,6 +38,7 @@ function fromTimeColumn(time: Date): string {
 const participantSelect = {
   id: true,
   user: { select: { id: true, name: true } },
+  guest: { select: { id: true, name: true } },
   verdictNumber: true,
   verdictLabel: true,
   notes: true,
@@ -45,12 +47,17 @@ const participantSelect = {
 
 type ParticipantRow = Prisma.SessionParticipantGetPayload<{ select: typeof participantSelect }>;
 
+function toPerson(row: Pick<ParticipantRow, "user" | "guest">): SessionParticipant["person"] {
+  // Exactly one is set (session_participant_person_check).
+  if (row.user) return { type: "user", ...row.user };
+  if (row.guest) return { type: "guest", ...row.guest };
+  throw new Error("A Participant is neither a User nor a Guest.");
+}
+
 function toParticipant(row: ParticipantRow): SessionParticipant {
-  // Every Participant is a User until Guests arrive (session_participant_person_check).
-  if (!row.user) throw new Error("A Participant has no User.");
   return {
     id: row.id,
-    person: { type: "user", id: row.user.id, name: row.user.name },
+    person: toPerson(row),
     // At most one is set (session_participant_verdict_check).
     verdict: row.verdictLabel ?? row.verdictNumber,
     fields: Object.fromEntries(row.values.map((v) => [v.fieldId, v.value as SessionParticipant["fields"][string]])),
@@ -91,11 +98,11 @@ function toSession(row: SessionRow): Session {
 // A Participant as the save would store it: one comparable form for both the
 // incoming save and the stored row. Values are keyed in Field id order.
 function participantState(p: SessionParticipantInput | SessionParticipant) {
-  const userId = "userId" in p.person ? p.person.userId : p.person.id;
+  const personId = "id" in p.person ? p.person.id : participantPersonId(p.person);
   const fields = Object.keys(p.fields)
     .sort()
     .map((fieldId) => [fieldId, p.fields[fieldId]]);
-  return JSON.stringify([p.id, p.person.type, userId, p.verdict, p.notes, fields]);
+  return JSON.stringify([p.id, p.person.type, personId, p.verdict, p.notes, fields]);
 }
 
 // Whether the stored Session already is what the save asks for, so saving it
@@ -126,7 +133,8 @@ function keepHiddenValues(
   const byId = new Map(stored.map((p) => [p.id, p]));
   return participants.map((p) => {
     const before = byId.get(p.id);
-    if (!before || before.person.id !== p.person.userId) return p;
+    const samePerson = before && before.person.type === p.person.type && before.person.id === participantPersonId(p.person);
+    if (!before || !samePerson) return p;
     const hidden = Object.entries(before.fields).filter(([fieldId]) => !visibleIds.has(fieldId));
     return hidden.length === 0 ? p : { ...p, fields: { ...p.fields, ...Object.fromEntries(hidden) } };
   });
@@ -139,7 +147,8 @@ async function writeParticipants(db: Db, sessionId: string, participants: Sessio
     data: participants.map((p, position) => ({
       id: p.id,
       sessionId,
-      userId: p.person.userId,
+      userId: p.person.type === "user" ? p.person.userId : null,
+      guestId: p.person.type === "guest" ? p.person.guestId : null,
       position,
       verdictNumber: typeof p.verdict === "number" ? p.verdict : null,
       verdictLabel: typeof p.verdict === "string" ? p.verdict : null,
@@ -151,6 +160,17 @@ async function writeParticipants(db: Db, sessionId: string, participants: Sessio
       Object.entries(p.fields).map(([fieldId, value]) => ({ participantId: p.id, fieldId, value })),
     ),
   });
+}
+
+// Which of the Guests the Participants name are the caller's own, locked for
+// share until commit so a Guest can't be deleted or merged away between the
+// check and the write.
+async function lockOwnGuests(db: Db, ownerId: string, participants: SessionParticipantInput[]): Promise<string[]> {
+  const named = participants.flatMap((p) => (p.person.type === "guest" ? [p.person.guestId] : []));
+  if (named.length === 0) return [];
+  const rows = await db.$queryRaw<{ id: string }[]>`
+    select id from guest where "ownerId" = ${ownerId} and id in (${Prisma.join(named)}) for share`;
+  return rows.map((row) => row.id);
 }
 
 // Locks the Session's row until commit, so two saves (or a save and a delete)
@@ -220,6 +240,7 @@ export const session = {
       const checked = validateSession(input, {
         childItemIds: children.map((child) => child.id),
         loggerId: context.user.id,
+        guestIds: await lockOwnGuests(tx, context.user.id, input.participants),
         level: toLevel(levelRow),
         fields: expressionLevel.fields,
         attributes,
@@ -304,5 +325,19 @@ export const session = {
       orderBy: newestFirst,
     });
     return rows.map(toSession);
+  }),
+
+  defaultParticipants: authed.session.defaultParticipants.handler(async ({ input, context, errors }) => {
+    const collection = await findMemberCollection(prisma, input.collectionId, context.user.id);
+    if (!collection) throw errors.NOT_FOUND();
+    // The caller's own Sessions only: anyone else's would name their Guests.
+    const latest = await prisma.session.findFirst({
+      where: { loggedById: context.user.id, item: { collectionId: collection.id } },
+      select: {
+        participants: { select: { user: participantSelect.user, guest: participantSelect.guest }, orderBy: { position: "asc" } },
+      },
+      orderBy: newestFirst,
+    });
+    return latest ? latest.participants.map(toPerson) : null;
   }),
 };

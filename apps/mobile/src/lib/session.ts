@@ -1,4 +1,9 @@
-import type { Session, SessionParticipantInput, SessionSaveInput } from "@repo/shared";
+import {
+  type ParticipantPerson,
+  type Session,
+  type SessionParticipantInput,
+  type SessionSaveInput,
+} from "@repo/shared";
 import { formatIsoDate } from "./attribute";
 import { plural } from "./plural";
 
@@ -26,6 +31,43 @@ export function loggerParticipant(logger: Logger): SessionParticipantInput {
   return { id: logger.participantId, person: { type: "user", userId: logger.userId }, verdict: null, fields: {}, notes: "" };
 }
 
+// One of the User's Guests taking part, with nothing recorded yet unless
+// `recorded` says otherwise.
+export function guestParticipant(
+  participantId: string,
+  guestId: string,
+  recorded: Partial<Pick<SessionParticipantInput, "verdict" | "fields" | "notes">> = {},
+): SessionParticipantInput {
+  return { id: participantId, person: { type: "guest", guestId }, verdict: null, fields: {}, notes: "", ...recorded };
+}
+
+// Whether the Participant is the logger.
+export function isLogger(participant: SessionParticipantInput, userId: string): boolean {
+  return participant.person.type === "user" && participant.person.userId === userId;
+}
+
+// Who a new Session starts with (spec #5, story 27): the people of the
+// logger's most recent Session in the Collection (session.defaultParticipants),
+// each under a new id with nothing recorded, so the usual group is
+// preselected. The logger alone when there was none (`defaults` null), or
+// when it couldn't be loaded. Other Users can't take part in this slice.
+export function startingParticipants(
+  defaults: readonly ParticipantPerson[] | null,
+  logger: Logger,
+  newId: () => string,
+): SessionParticipantInput[] {
+  if (defaults === null) return [loggerParticipant(logger)];
+  return defaults.flatMap((person) => {
+    if (person.type === "guest") return [guestParticipant(newId(), person.id)];
+    return person.id === logger.userId ? [loggerParticipant(logger)] : [];
+  });
+}
+
+// The ids of the Guests taking part in the draft.
+export function guestIdsIn(draft: Pick<SessionDraft, "participants">): Set<string> {
+  return new Set(draft.participants.flatMap((p) => (p.person.type === "guest" ? [p.person.guestId] : [])));
+}
+
 // A new Session happens today, now, on the phone's clock, with the logger
 // taking part, so live logging is one tap.
 export function newSessionDraft(now: Date, logger: Logger): SessionDraft {
@@ -46,7 +88,7 @@ export function sessionDraftOf(session: Session): SessionDraft {
     usedItemIds: session.usedItems.map((item) => item.id),
     participants: session.participants.map((p) => ({
       id: p.id,
-      person: { type: "user", userId: p.person.id },
+      person: p.person.type === "user" ? { type: "user", userId: p.person.id } : { type: "guest", guestId: p.person.id },
       verdict: p.verdict,
       fields: p.fields,
       notes: p.notes,

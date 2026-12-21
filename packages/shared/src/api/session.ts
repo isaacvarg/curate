@@ -10,13 +10,20 @@ export const sessionTimeSchema = z.iso.time({ precision: -1 });
 
 const sessionNotesSchema = z.string().trim().max(10_000);
 
-// Who a Participant is. In this slice the only User who can take part is the
-// one logging the Session; Guests come next.
+// Who a Participant is: a User or a Guest. In this slice the only User who
+// can take part is the one logging the Session, and the only Guests are that
+// User's own.
 export const participantPersonInputSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("user"), userId: z.string() }),
+  z.object({ type: z.literal("guest"), guestId: z.string() }),
 ]);
 
 export type ParticipantPersonInput = z.infer<typeof participantPersonInputSchema>;
+
+// The id of the User or Guest a Participant is.
+export function participantPersonId(person: ParticipantPersonInput): string {
+  return person.type === "user" ? person.userId : person.guestId;
+}
 
 // Any field value's shape: a number or label on a scale, text, one option id,
 // or several. Whether it fits its field is checked with `validateSession`.
@@ -63,11 +70,18 @@ export const sessionIdInputSchema = z.object({ id: z.string() });
 
 export const sessionListForItemInputSchema = z.object({ itemId: z.string() });
 
+export const sessionDefaultParticipantsInputSchema = z.object({ collectionId: z.string() });
+
 const itemRefSchema = z.object({ id: z.string(), name: z.string() });
 
+// A Participant's person as read back, with their current name. A Guest's
+// name is seen only by its owner, the logger.
 export const participantPersonSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("user"), id: z.string(), name: z.string() }),
+  z.object({ type: z.literal("guest"), id: z.string(), name: z.string() }),
 ]);
+
+export type ParticipantPerson = z.infer<typeof participantPersonSchema>;
 
 // A Participant as stored. `fields` holds every stored value, including those
 // of fields the Item's Attributes now hide: they are kept, and read as absent

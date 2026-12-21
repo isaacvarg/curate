@@ -48,9 +48,12 @@ import {
   levelUpdateSessionVerdictInputSchema,
   levelUpdateVerdictInputSchema,
 } from "./level";
+import { guestSchema, guestUpsertInputSchema } from "./guest";
 import { idConflict } from "./offline";
 import { overallRatingSchema, ratingClearOverallInputSchema, ratingSetOverallInputSchema } from "./rating";
 import {
+  participantPersonSchema,
+  sessionDefaultParticipantsInputSchema,
   sessionIdInputSchema,
   sessionListForItemInputSchema,
   sessionSaveInputSchema,
@@ -403,6 +406,26 @@ export const contract = {
     // Rating field value. Clearing an unrated Item succeeds.
     clearOverall: authed.errors(itemNotFound).input(ratingClearOverallInputSchema).output(z.void()),
   },
+  guest: {
+    // Creates the caller's Guest with this phone-generated id, or renames it
+    // when it's already theirs. Replaying an upsert changes nothing. The id of
+    // another User's Guest fails with ID_CONFLICT, revealing nothing about it.
+    upsert: authed
+      .errors({
+        // Another of the caller's Guests has this name, ignoring case
+        // (`guestNameKey`). The data names it, so the phone can pick it instead.
+        GUEST_NAME_TAKEN: {
+          message: "You already have a Guest with that name.",
+          data: z.object({ guestId: z.string() }),
+        },
+        ...idConflict,
+      })
+      .input(guestUpsertInputSchema)
+      .output(guestSchema),
+    // The caller's own Guests, by name ignoring case. Nobody else's are ever
+    // listed.
+    list: authed.output(guestSchema.array()),
+  },
   session: {
     // Creates or replaces the whole Session with this phone-generated id:
     // every part the save leaves out is removed. A save identical to the
@@ -431,6 +454,14 @@ export const contract = {
     // Newest first (by day, then time, untimed last within a day, then when
     // logged), including the Sessions of its parent where the Item was used.
     listForItem: authed.errors(itemNotFound).input(sessionListForItemInputSchema).output(sessionSchema.array()),
+    // Who a new Session in the Collection starts with: the people of the
+    // caller's most recent Session there (newest as in listForItem), in their
+    // order, so the usual group is preselected. Empty when that Session had
+    // nobody; null when the caller has logged none there yet.
+    defaultParticipants: authed
+      .errors(collectionNotFound)
+      .input(sessionDefaultParticipantsInputSchema)
+      .output(participantPersonSchema.array().nullable()),
   },
 };
 
