@@ -1,0 +1,198 @@
+// The outbox holds writes made on the phone until the server acknowledges
+// them, so logging works with no connection. It sends them in the order they
+// were made, retries transient failures with exponential backoff, and parks a
+// permanently rejected one as "needs attention" while holding back whatever
+// depends on it. Its state survives restarts through the injected storage.
+//
+// Replays are safe because every mutation carries the phone-generated ids of
+// the records it writes: an entry is removed only once the server has
+// acknowledged it, so a send cut off by a crash is sent again.
+
+export type MutationKind = "session.save" | "session.delete" | "guest.upsert" | "item.create";
+
+export interface Mutation<Input = unknown> {
+  kind: MutationKind;
+  // The phone-generated id of the record this writes (the Session, Guest or Item).
+  recordId: string;
+  // Ids of other records this needs to exist, such as a Session's new Guests
+  // and Item. It waits behind any queued write of them, and is held if one is parked.
+  refs?: readonly string[];
+  // What the transport sends.
+  input: Input;
+}
+
+// Sends one mutation and resolves once the server has acknowledged it. It
+// rejects with a PermanentRejection when the server refused it for good
+// (validation, not found, forbidden); any other rejection counts as transient
+// (network, 5xx, rate limit) and is retried.
+export interface Transport<Input = unknown> {
+  send(mutation: Mutation<Input>): Promise<void>;
+}
+
+// Where the outbox keeps its state, as one string.
+export interface OutboxStorage {
+  read(): Promise<string | null>;
+  write(value: string): Promise<void>;
+}
+
+// The message is the reason shown to the user.
+export class PermanentRejection extends Error {}
+
+// pending: waiting to be sent. needs-attention: the server rejected it, see
+// `reason`. held: waiting on a record that a parked entry writes.
+export type EntryStatus = "pending" | "held" | "needs-attention";
+
+export interface OutboxEntry<Input = unknown> {
+  id: number;
+  mutation: Mutation<Input>;
+  status: EntryStatus;
+  reason?: string;
+}
+
+interface StoredEntry<Input> {
+  id: number;
+  mutation: Mutation<Input>;
+  rejection?: string;
+}
+
+// Each entry's status, in queue order. An entry is held when a record it
+// writes or refers to is written by an earlier parked or held entry.
+function withStatus<Input>(entries: readonly StoredEntry<Input>[]): OutboxEntry<Input>[] {
+  const blocked = new Set<string>();
+  return entries.map(({ id, mutation, rejection }) => {
+    if (rejection !== undefined) {
+      blocked.add(mutation.recordId);
+      return { id, mutation, status: "needs-attention", reason: rejection };
+    }
+    if ([mutation.recordId, ...(mutation.refs ?? [])].some((r) => blocked.has(r))) {
+      blocked.add(mutation.recordId);
+      return { id, mutation, status: "held" };
+    }
+    return { id, mutation, status: "pending" };
+  });
+}
+
+// Storage that lasts as long as the object does.
+export function memoryStorage(): OutboxStorage {
+  let value: string | null = null;
+  return {
+    async read() {
+      return value;
+    },
+    async write(next) {
+      value = next;
+    },
+  };
+}
+
+// The first retry waits baseDelayMs, and each one after waits twice as long,
+// up to maxDelayMs.
+export interface RetryPolicy {
+  baseDelayMs: number;
+  maxDelayMs: number;
+}
+
+const defaultRetry: RetryPolicy = { baseDelayMs: 1000, maxDelayMs: 5 * 60_000 };
+
+interface StoredState<Input> {
+  nextId: number;
+  entries: StoredEntry<Input>[];
+}
+
+export async function openOutbox<Input>({
+  transport,
+  storage,
+  retry = defaultRetry,
+}: {
+  transport: Transport<Input>;
+  storage: OutboxStorage;
+  retry?: RetryPolicy;
+}) {
+  const stored = await storage.read();
+  const state: StoredState<Input> = stored ? JSON.parse(stored) : { nextId: 1, entries: [] };
+  let { entries, nextId } = state;
+  let writing = Promise.resolve();
+  let running: Promise<void> | undefined;
+  let failures = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
+
+  // Writes go out one at a time, so the last one stored is the latest state.
+  function persist(): Promise<void> {
+    const value = JSON.stringify({ nextId, entries } satisfies StoredState<Input>);
+    const write = () => storage.write(value);
+    writing = writing.then(write, write);
+    return writing;
+  }
+
+  function scheduleRetry() {
+    if (closed) return;
+    const delay = Math.min(retry.baseDelayMs * 2 ** (failures - 1), retry.maxDelayMs);
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      void flush();
+    }, delay);
+  }
+
+  async function run() {
+    for (;;) {
+      const entry = withStatus(entries).find((e) => e.status === "pending");
+      if (!entry) return;
+      try {
+        await transport.send(entry.mutation);
+      } catch (error) {
+        if (error instanceof PermanentRejection) {
+          entries = entries.map((e) => (e.id === entry.id ? { ...e, rejection: error.message } : e));
+          await persist();
+          continue;
+        }
+        failures++;
+        scheduleRetry();
+        return;
+      }
+      failures = 0;
+      entries = entries.filter((e) => e.id !== entry.id);
+      await persist();
+    }
+  }
+
+  // Sends what it can now. Call it when a connection may be available; a
+  // scheduled retry happens at once instead. Resolves when nothing more can be
+  // sent: the queue is empty, held or parked, or a retry is scheduled.
+  function flush(): Promise<void> {
+    if (!running) {
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = undefined;
+      running = run().finally(() => {
+        running = undefined;
+      });
+    }
+    return running;
+  }
+
+  return {
+    // Adds a mutation and resolves once it is stored. It doesn't send it: call flush.
+    async enqueue(mutation: Mutation<Input>) {
+      // A Session save replaces the whole Session, so it supersedes any earlier
+      // save of it not yet acknowledged. It goes last, behind whatever the new
+      // version refers to.
+      const superseded = (e: StoredEntry<Input>) =>
+        mutation.kind === "session.save" &&
+        e.mutation.kind === "session.save" &&
+        e.mutation.recordId === mutation.recordId;
+      entries = [...entries.filter((e) => !superseded(e)), { id: nextId++, mutation }];
+      await persist();
+    },
+    flush,
+    // Everything not yet acknowledged, in queue order.
+    entries(): readonly OutboxEntry<Input>[] {
+      return withStatus(entries);
+    },
+    // Stops retrying. Call it before dropping the outbox.
+    close() {
+      closed = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = undefined;
+    },
+  };
+}
