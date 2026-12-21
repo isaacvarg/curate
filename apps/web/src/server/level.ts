@@ -49,6 +49,30 @@ function sessionFormOf(level: Pick<LevelRow, "sessionFormMode" | "sessionVerdict
   };
 }
 
+// Participants with a Verdict in Sessions at the Level: on the Session
+// Verdict's scale in "own" mode, else on the Overall Verdict's.
+function participantVerdictCount(tx: Prisma.TransactionClient, levelId: string) {
+  return tx.sessionParticipant.count({
+    where: {
+      session: { item: { levelId } },
+      OR: [{ verdictNumber: { not: null } }, { verdictLabel: { not: null } }],
+    },
+  });
+}
+
+// Sessions at the Level where any Participant recorded a Verdict or a field
+// value. Notes alone don't count: they aren't on the Session form.
+function sessionsWithParticipantValues(tx: Prisma.TransactionClient, levelId: string) {
+  return tx.session.count({
+    where: {
+      item: { levelId },
+      participants: {
+        some: { OR: [{ verdictNumber: { not: null } }, { verdictLabel: { not: null } }, { values: { some: {} } }] },
+      },
+    },
+  });
+}
+
 // Every new Level starts with the default Overall Verdict.
 export const defaultOverallVerdictData = {
   overallVerdictName: defaultVerdict.name,
@@ -101,17 +125,21 @@ export const level = {
       await lockLevelVerdict(tx, found.id, "update");
       const current = await tx.level.findUniqueOrThrow({
         where: { id: found.id },
-        select: { overallVerdictScale: true },
+        select: { overallVerdictScale: true, sessionFormMode: true },
       });
       // Resending the current scale (say, alongside a rename) isn't a change.
       const currentScale = overallVerdictScaleOf(current);
       const scaleChanges = input.scale !== undefined && !sameRatingScale(currentScale, input.scale);
       if (scaleChanges) {
         // Only Overall Ratings with a Verdict: one with Rating field values
-        // alone has nothing on this scale.
-        const ratingCount = await tx.overallRating.count({
+        // alone has nothing on this scale. In the "sameAsOverall" form the
+        // Participants' Verdicts are on it too.
+        const overallCount = await tx.overallRating.count({
           where: { item: { levelId: found.id }, OR: [{ verdictNumber: { not: null } }, { verdictLabel: { not: null } }] },
         });
+        const sessionCount =
+          current.sessionFormMode === "sameAsOverall" ? await participantVerdictCount(tx, found.id) : 0;
+        const ratingCount = overallCount + sessionCount;
         if (ratingCount > 0) throw errors.SCALE_LOCKED({ data: { ratingCount } });
       }
       const row = await tx.level.update({
@@ -126,10 +154,16 @@ export const level = {
     return prisma.$transaction(async (tx) => {
       const found = await findMemberLevel(tx, input.id, context.user.id);
       if (!found) throw errors.NOT_FOUND();
-      // The same row lock as a Verdict scale change, so a check on Session
-      // values made here holds until commit.
+      // The same row lock as a Verdict scale change: session.save takes it
+      // for share first, so no Participant value lands between the count
+      // below and the switch.
       await lockLevelVerdict(tx, found.id, "update");
       const current = await tx.level.findUniqueOrThrow({ where: { id: found.id } });
+      // Once Participants have values, switching would reinterpret them.
+      if (input.mode !== current.sessionFormMode) {
+        const sessionCount = await sessionsWithParticipantValues(tx, found.id);
+        if (sessionCount > 0) throw errors.SESSION_FORM_LOCKED({ data: { sessionCount } });
+      }
       // The first time it gets its own form, the Session Verdict starts as a
       // copy of the Overall Verdict.
       const firstOwn = input.mode === "own" && current.sessionVerdictName === null;
@@ -151,14 +185,22 @@ export const level = {
       const found = await findMemberLevel(tx, input.id, context.user.id);
       if (!found) throw errors.NOT_FOUND();
       await lockLevelVerdict(tx, found.id, "update");
-      const { sessionFormMode } = await tx.level.findUniqueOrThrow({
+      const current = await tx.level.findUniqueOrThrow({
         where: { id: found.id },
-        select: { sessionFormMode: true },
+        select: { sessionFormMode: true, sessionVerdictScale: true },
       });
-      if (sessionFormMode !== "own") throw errors.SAME_AS_OVERALL();
+      if (current.sessionFormMode !== "own") throw errors.SAME_AS_OVERALL();
+      // As for the Overall Verdict: resending the current scale isn't a
+      // change, and a change is refused once Participants have Verdicts on it.
+      const scaleChanges =
+        input.scale !== undefined && !sameRatingScale(ratingScaleSchema.parse(current.sessionVerdictScale), input.scale);
+      if (scaleChanges) {
+        const ratingCount = await participantVerdictCount(tx, found.id);
+        if (ratingCount > 0) throw errors.SCALE_LOCKED({ data: { ratingCount } });
+      }
       const row = await tx.level.update({
         where: { id: found.id },
-        data: { sessionVerdictName: input.name, sessionVerdictScale: input.scale },
+        data: { sessionVerdictName: input.name, sessionVerdictScale: scaleChanges ? input.scale : undefined },
       });
       return toLevel(row);
     });

@@ -26,6 +26,7 @@ import {
   parseScaleDraft,
   type ScaleDraft,
   scaleLockedMessage,
+  sessionFormLockedMessage,
   toScaleDraft,
 } from "@/lib/verdict-settings";
 import { spacing } from "@/theme";
@@ -224,7 +225,11 @@ function SessionFormSettings({ level }: { level: Level }) {
           : `Sessions ask the ${level.overallVerdict.name} Verdict and the Overall Rating's fields, per Participant. Observations are asked either way.`}
       </Hint>
       <ErrorText>
-        {setMode.error ? errorMessage(setMode.error, { fallback: "Couldn't change the Session form." }) : null}
+        {setMode.error instanceof ORPCError && setMode.error.defined && setMode.error.code === "SESSION_FORM_LOCKED"
+          ? sessionFormLockedMessage((setMode.error.data as { sessionCount: number }).sessionCount)
+          : setMode.error
+            ? errorMessage(setMode.error, { fallback: "Couldn't change the Session form." })
+            : null}
       </ErrorText>
       {own ? <VerdictSettings level={level} verdict="session" /> : null}
     </View>

@@ -87,6 +87,15 @@ const valueOutOfScale = {
   VALUE_OUT_OF_SCALE: { message: "That value isn't on this Verdict's scale." },
 } as const;
 
+// A Verdict scale change refused because values on that scale exist; the
+// count is of Overall Ratings and Participants with a Verdict on it.
+const verdictScaleLocked = {
+  SCALE_LOCKED: {
+    message: "This scale is locked because Items at this Level already have ratings.",
+    data: z.object({ ratingCount: z.number().int() }),
+  },
+} as const;
+
 // A Field in a Collection the caller isn't a member of reads as missing too.
 const fieldNotFound = { NOT_FOUND: { message: "Field not found." } } as const;
 
@@ -191,29 +200,38 @@ export const contract = {
       .input(levelRemoveDeepestInputSchema)
       .output(z.void()),
     // Renaming is always allowed. A scale change (including a change of kind)
-    // is refused while anyone has an Overall Rating at the Level, so stored
-    // raw values are never reinterpreted on a different scale.
+    // is refused while anyone has an Overall Rating with a Verdict at the
+    // Level, or, in the "sameAsOverall" Session form, a Participant has a
+    // Verdict, so stored raw values are never reinterpreted on a different
+    // scale.
     updateVerdict: authed
-      .errors({
-        ...levelNotFound,
-        SCALE_LOCKED: {
-          message: "This scale is locked because Items at this Level already have ratings.",
-          data: z.object({ ratingCount: z.number().int() }),
-        },
-      })
+      .errors({ ...levelNotFound, ...verdictScaleLocked })
       .input(levelUpdateVerdictInputSchema)
       .output(levelSchema),
     // The first switch to "own" gives the Level a Session Verdict copied from
     // its Overall Verdict. Switching back to "sameAsOverall" keeps that Session
     // Verdict and the session Rating fields, unused, for a later switch back.
-    // Setting the current mode changes nothing.
-    setSessionFormMode: authed.errors(levelNotFound).input(levelSetSessionFormModeInputSchema).output(levelSchema),
+    // Setting the current mode changes nothing. Switching is refused once any
+    // Session at the Level has a Participant with a Verdict or field value,
+    // so they are never read on another form.
+    setSessionFormMode: authed
+      .errors({
+        ...levelNotFound,
+        SESSION_FORM_LOCKED: {
+          message: "The Session form is locked because Sessions at this Level already have values.",
+          data: z.object({ sessionCount: z.number().int() }),
+        },
+      })
+      .input(levelSetSessionFormModeInputSchema)
+      .output(levelSchema),
     // Renames and/or rescales the Session Verdict, under the same scale rules
-    // as the Overall Verdict. Only a Level with its own Session form has one
+    // as the Overall Verdict: a scale change is refused once any Participant
+    // has a Session Verdict. Only a Level with its own Session form has one
     // to change.
     updateSessionVerdict: authed
       .errors({
         ...levelNotFound,
+        ...verdictScaleLocked,
         SAME_AS_OVERALL: {
           message: "This Level's Session form is the same as Overall. Give it its own form first.",
         },
@@ -238,18 +256,19 @@ export const contract = {
       .output(fieldSchema.array()),
     // Replaces an Attribute's or an Observation's type configuration (an
     // Attribute's for an Attribute, an Observation's for an Observation, else
-    // WRONG_KIND). Changing an Attribute's type is refused once any Item has a
-    // value; within a type, the new unit, bounds and options must still allow
-    // every stored value, and options values use can't be dropped here.
+    // WRONG_KIND). Changing the type (or an Observation's scale) is refused
+    // once any Item or Participant has a value; within a type, the new unit,
+    // bounds and options must still allow every stored value, and options
+    // values use can't be dropped here.
     updateConfig: authed
       .errors({
         ...fieldNotFound,
         TYPE_LOCKED: {
-          message: "The type is locked because Items already have values for this Attribute.",
+          message: "The type is locked because values already exist for this field.",
           data: z.object({ valueCount: z.number().int() }),
         },
         CONFIG_CONFLICTS_WITH_VALUES: {
-          message: "That change would leave values outside the Attribute's bounds or options.",
+          message: "That change would leave values outside the field's bounds or options.",
           data: z.object({ conflictCount: z.number().int() }),
         },
         ...invalidOptions,
@@ -258,13 +277,14 @@ export const contract = {
       })
       .input(fieldUpdateConfigInputSchema)
       .output(fieldSchema),
-    // Replaces a Rating field's scale. Refused once anyone has a value for it,
-    // so stored values are never reinterpreted on a different scale.
+    // Replaces a Rating field's scale. Refused once anyone has a value for it
+    // (in an Overall Rating or as a Participant), so stored values are never
+    // reinterpreted on a different scale.
     updateScale: authed
       .errors({
         ...fieldNotFound,
         SCALE_LOCKED: {
-          message: "This scale is locked because Items already have values for this Rating field.",
+          message: "This scale is locked because values already exist for this Rating field.",
           data: z.object({ valueCount: z.number().int() }),
         },
         ...wrongKind,
@@ -391,12 +411,16 @@ export const contract = {
     save: authed
       .errors({
         ...itemNotFound,
+        // Every broken rule, from `validateSession`: used Items, who takes
+        // part, and Participant values against the Level's Session form.
         INVALID_SESSION: {
-          message: "Only the Item's own child Items can be marked as used, each once.",
+          message: "This Session can't be saved as it is. Check what was used, who took part and their values.",
           data: z.object({ issues: z.array(sessionIssueSchema) }),
         },
         // The id is another User's Session, or a Session of another Item.
         SESSION_ID_TAKEN: { message: "That Session id is already used by another Session." },
+        // A Participant id already used in another Session.
+        ...idConflict,
       })
       .input(sessionSaveInputSchema)
       .output(sessionSchema),

@@ -137,6 +137,13 @@ export async function attributeValuesOf(db: Db, itemId: string): Promise<Attribu
   return Object.fromEntries(rows.map((row) => [row.fieldId, row.value as FieldValue]));
 }
 
+// A Rating field's values in Overall Ratings and from Session Participants.
+async function ratingValueCount(db: Db, fieldId: string): Promise<number> {
+  const overall = await db.overallRatingValue.count({ where: { fieldId } });
+  const session = await db.sessionParticipantValue.count({ where: { fieldId } });
+  return overall + session;
+}
+
 // What a delete removes: a whole Field, or one choice option of an Attribute.
 type RemovalTarget =
   | { kind: "field"; field: Field }
@@ -158,10 +165,9 @@ async function deletePreviewOf(db: Db, levelId: string, target: RemovalTarget): 
   const { field } = target;
   let valueCount: number;
   if (field.kind === "rating") {
-    valueCount = await db.overallRatingValue.count({ where: { fieldId: field.id } });
+    valueCount = await ratingValueCount(db, field.id);
   } else if (field.kind === "observation") {
-    // Nothing stores an Observation's values yet.
-    valueCount = 0;
+    valueCount = await db.sessionParticipantValue.count({ where: { fieldId: field.id } });
   } else if (target.kind === "field") {
     valueCount = await db.attributeValue.count({ where: { fieldId: field.id } });
   } else {
@@ -261,8 +267,17 @@ export const field = {
         if (!observationInput.success) throw errors.WRONG_KIND();
         const config = resolveObservationConfig(observationInput.data, optionIdsOf(current.config));
         if (!config) throw errors.INVALID_OPTIONS();
-        // Conditions never read an Observation, and nothing stores its values
-        // yet, so any configuration of its kind may replace the current one.
+        // Conditions never read an Observation. session.save takes a share
+        // lock on this row, so the values counted here stay as they are.
+        const values = await tx.sessionParticipantValue.findMany({ where: { fieldId: found.id }, select: { value: true } });
+        // A new type, or a new scale, would change what the values mean.
+        const reinterprets =
+          config.type !== current.config.type ||
+          (config.type === "scale" && current.config.type === "scale" && !sameRatingScale(config.scale, current.config.scale));
+        if (reinterprets && values.length > 0) throw errors.TYPE_LOCKED({ data: { valueCount: values.length } });
+        const next: Field = { ...current, config };
+        const conflictCount = values.filter((v) => !validateFieldValue(next, v.value).success).length;
+        if (conflictCount > 0) throw errors.CONFIG_CONFLICTS_WITH_VALUES({ data: { conflictCount } });
         return toField(await tx.field.update({ where: { id: found.id }, data: { config } }));
       }
       const attributeInput = attributeConfigInputSchema.safeParse(input.config);
@@ -300,14 +315,15 @@ export const field = {
     return prisma.$transaction(async (tx) => {
       const found = await findMemberField(tx, input.id, context.user.id);
       if (!found) throw errors.NOT_FOUND();
-      // rating.setOverall takes a share lock on the same row before reading
-      // the scale, so no value can land between the count below and the update.
+      // rating.setOverall and session.save take a share lock on the same row
+      // before reading the scale, so no value can land between the count
+      // below and the update.
       await tx.$queryRaw`select id from field where id = ${found.id} for update`;
       const current = toField(await tx.field.findUniqueOrThrow({ where: { id: found.id } }));
       if (current.kind !== "rating") throw errors.WRONG_KIND();
       // Resending the current scale (say, alongside a rename) isn't a change.
       if (!sameRatingScale(current.scale, input.scale)) {
-        const valueCount = await tx.overallRatingValue.count({ where: { fieldId: found.id } });
+        const valueCount = await ratingValueCount(tx, found.id);
         if (valueCount > 0) throw errors.SCALE_LOCKED({ data: { valueCount } });
       }
       return toField(await tx.field.update({ where: { id: found.id }, data: { config: input.scale } }));

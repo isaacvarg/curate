@@ -5,6 +5,7 @@ import {
   observationConfigInputSchema,
 } from "@repo/shared";
 import type { OptionDraft } from "./attribute";
+import { plural } from "./plural";
 import { describeScale, parseScaleDraft, type ScaleDraft, toScaleDraft } from "./verdict-settings";
 
 // The four Observation types, in the order they're offered.
@@ -68,4 +69,25 @@ export function parseObservationDraft(draft: ObservationDraft): { config: Observ
   const parsed = observationConfigInputSchema.safeParse(candidate);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "That isn't a valid Observation." };
   return { config: parsed.data };
+}
+
+// Why field.updateConfig refused to change an Observation's type or scale
+// (TYPE_LOCKED).
+export function observationLockedMessage(valueCount: number): string {
+  const pick = plural(valueCount);
+  return (
+    `${valueCount} Participant ${pick("value is", "values are")} already recorded for this Observation, ` +
+    `so its type and scale are locked: changing them would change what ${pick("that value means", "those values mean")}. ` +
+    `You can still rename it and its options.`
+  );
+}
+
+// Why field.updateConfig refused to drop options values use
+// (CONFIG_CONFLICTS_WITH_VALUES).
+export function observationConflictMessage(conflictCount: number): string {
+  const pick = plural(conflictCount);
+  return (
+    `${conflictCount} Participant ${pick("value uses", "values use")} an option this change would remove. ` +
+    `Keep the option, or clear ${pick("that value", "those values")} first.`
+  );
 }

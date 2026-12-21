@@ -93,7 +93,11 @@ export {
   sessionFormSchema,
 } from "./session-form";
 export {
+  type ParticipantPersonInput,
   type Session,
+  type SessionParticipant,
+  type SessionParticipantInput,
+  sessionParticipantInputSchema,
   type SessionSaveInput,
   type SessionStats,
   sessionDateSchema,

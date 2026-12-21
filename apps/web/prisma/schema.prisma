@@ -23,6 +23,7 @@ model User {
   collectionMemberships CollectionMember[]
   overallRatings        OverallRating[]
   loggedSessions        Session[]
+  sessionParticipations SessionParticipant[]
 
   @@map("user")
 }
@@ -286,6 +287,7 @@ model Field {
   updatedAt       DateTime             @updatedAt
   attributeValues AttributeValue[]
   ratingValues    OverallRatingValue[]
+  sessionValues   SessionParticipantValue[]
 
   // Target of AttributeValue's composite foreign key.
   @@unique([id, levelId])
@@ -336,6 +338,7 @@ model Session {
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
   usedItems   SessionUsedItem[]
+  participants SessionParticipant[]
 
   // Target of SessionUsedItem's composite foreign key.
   @@unique([id, itemId])
@@ -358,4 +361,46 @@ model SessionUsedItem {
   @@id([sessionId, itemId])
   @@index([itemId])
   @@map("session_used_item")
+}
+
+// A person taking part in a Session, with what they recorded on the Level's
+// Session form. The id is generated on the phone. In this slice the only
+// Participant is a User, the logger (hand-written CHECK
+// session_participant_person_check); Guests come next.
+model SessionParticipant {
+  id            String                    @id
+  sessionId     String
+  session       Session                   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  userId        String?
+  user          User?                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // The order the save listed them in.
+  position      Int
+  // On the Session form's Verdict scale: the Session Verdict's in "own" mode,
+  // else the Overall Verdict's. At most one is set (hand-written CHECK
+  // session_participant_verdict_check), and neither when there's no Verdict.
+  verdictNumber Float?
+  verdictLabel  String?
+  notes         String                    @default("")
+  values        SessionParticipantValue[]
+  createdAt     DateTime                  @default(now())
+  updatedAt     DateTime                  @updatedAt
+
+  @@unique([sessionId, userId])
+  @@index([userId])
+  @@map("session_participant")
+}
+
+// A Participant's value for one Rating field or Observation, as the shared
+// field value rules give it (a number or label, text, one option id, or
+// several).
+model SessionParticipantValue {
+  participantId String
+  participant   SessionParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  fieldId       String
+  field         Field              @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  value         Json
+
+  @@id([participantId, fieldId])
+  @@index([fieldId])
+  @@map("session_participant_value")
 }

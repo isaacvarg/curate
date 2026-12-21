@@ -1,3 +1,4 @@
+import { ORPCError } from "@orpc/client";
 import type { ObservationField } from "@repo/shared";
 import { useMutation } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
@@ -10,7 +11,14 @@ import { ScaleEditor } from "@/components/scale-editor";
 import { Button, ErrorText, Hint, Section, SingleChoice, TextField } from "@/components/ui";
 import { api, orpc, queryClient } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
-import { type ObservationDraft, observationTypes, parseObservationDraft, toObservationDraft } from "@/lib/observation";
+import {
+  type ObservationDraft,
+  observationConflictMessage,
+  observationLockedMessage,
+  observationTypes,
+  parseObservationDraft,
+  toObservationDraft,
+} from "@/lib/observation";
 import { spacing } from "@/theme";
 
 // Adds an Observation to a Level's Session form, or edits one: its name and
@@ -106,5 +114,12 @@ class Problem extends Error {}
 function saveError(error: unknown): string | null {
   if (!error) return null;
   if (error instanceof Problem) return error.message;
+  if (error instanceof ORPCError && error.defined) {
+    // The contract types these errors' data (valueCount, conflictCount).
+    if (error.code === "TYPE_LOCKED") return observationLockedMessage((error.data as { valueCount: number }).valueCount);
+    if (error.code === "CONFIG_CONFLICTS_WITH_VALUES") {
+      return observationConflictMessage((error.data as { conflictCount: number }).conflictCount);
+    }
+  }
   return errorMessage(error, { fallback: "Couldn't save it.", badRequest: "Check the name and settings." });
 }

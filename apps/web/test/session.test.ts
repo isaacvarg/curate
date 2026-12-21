@@ -28,6 +28,7 @@ function sessionInput(itemId: string, overrides: Partial<SessionSaveInput> = {})
     occurredAt: "19:30",
     notes: "",
     usedItemIds: [],
+    participants: [],
     ...overrides,
   };
 }
@@ -46,6 +47,7 @@ describe("session.save", () => {
       occurredAt: "19:30",
       notes: "Played at the cabin",
       usedItems: [{ id: european.id, name: "European Expansion" }],
+      participants: [],
       revision: 1,
     };
     expect(saved).toEqual(expected);
@@ -69,6 +71,7 @@ describe("session.save replaces the whole Session", () => {
       occurredAt: null,
       notes: "",
       usedItems: [{ id: oceania.id, name: "Oceania Expansion" }],
+      participants: [],
       revision: 2,
     };
     expect(saved).toEqual(expected);

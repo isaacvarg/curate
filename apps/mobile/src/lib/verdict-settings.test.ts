@@ -1,6 +1,13 @@
 import { defaultVerdict } from "@repo/shared";
 import { describe, expect, it } from "vitest";
-import { describeScale, parseScaleDraft, scaleLockedMessage, scalePresets, toScaleDraft } from "./verdict-settings";
+import {
+  describeScale,
+  parseScaleDraft,
+  scaleLockedMessage,
+  scalePresets,
+  sessionFormLockedMessage,
+  toScaleDraft,
+} from "./verdict-settings";
 
 describe("parseScaleDraft", () => {
   it("reads a numeric scale from its fields", () => {
@@ -97,5 +104,15 @@ describe("scaleLockedMessage", () => {
     expect(scaleLockedMessage(3)).toBe(
       "This Level already has 3 ratings, so its scale is locked: changing it would change what those ratings mean. Clear them to unlock the scale. You can still rename the Verdict.",
     );
+  });
+});
+
+describe("sessionFormLockedMessage", () => {
+  it("says how many Sessions hold values, and that the form can't switch", () => {
+    expect(sessionFormLockedMessage(1)).toBe(
+      "1 Session at this Level already has values, so its Session form can't switch: " +
+        "they would be read on a different form. Clear them to unlock it.",
+    );
+    expect(sessionFormLockedMessage(3)).toMatch(/^3 Sessions at this Level already have values/);
   });
 });
