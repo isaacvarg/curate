@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/client";
-import type { Expression, ItemSearchSort } from "@repo/shared";
+import type { Expression, ItemSearchSort, RatingScale } from "@repo/shared";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, Stack, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
@@ -20,7 +20,7 @@ import {
 import { api, orpc } from "@/lib/api";
 import { sortChoices, sortFor } from "@/lib/item-search";
 import { isUnavailableOffline } from "@/lib/query-cache";
-import { formatVerdict } from "@/lib/verdict";
+import { formatItemValue } from "@/lib/item-value";
 
 const PAGE_SIZE = 50;
 
@@ -75,7 +75,7 @@ function Results({
   collectionId: string;
   levelId: string;
   levelName: string;
-  verdict: { name: string; scale: Parameters<typeof formatVerdict>[0] };
+  verdict: { name: string; scale: RatingScale };
   fields: Parameters<typeof sortChoices>[0];
 }) {
   // The builder's complete tree so far, and the one the results use, which changes on Apply.
@@ -178,7 +178,7 @@ function Results({
         <Link href={{ pathname: "/items/[id]", params: { id: item.id } }} asChild>
           <ListRow
             title={item.name}
-            detail={item.overallRating?.verdict != null ? formatVerdict(verdict.scale, item.overallRating.verdict) : undefined}
+            detail={item.value ? formatItemValue(verdict.scale, item.value) : undefined}
             {...position}
           />
         </Link>

@@ -20,6 +20,7 @@ import { findMemberCollection, findMemberItem, memberOf } from "./access";
 import { prisma } from "./db";
 import { authed } from "./orpc";
 import { attributeValuesOf, expressionLevelOf, type FieldRow, toField } from "./field";
+import { itemValuesOf } from "./item-value";
 import { lockCollection, lockLevelForValueWrite, overallVerdictScaleOf } from "./level";
 import { ownOverallRating, ownOverallRatingSelect, ownOverallVerdict, ownOverallVerdictSelect } from "./rating";
 import { noSessions, sessionStatsOf } from "./session";
@@ -120,6 +121,7 @@ async function searchItems(
   });
 
   const stats = await sessionStatsOf(db, rows.map((row) => row.id));
+  const itemValues = await itemValuesOf(db, input.collectionId, rows.map((row) => row.id), userId);
   const matches: { summary: ItemSearchEntry; key: SortKey }[] = [];
   for (const row of rows) {
     const [own] = row.overallRatings;
@@ -147,6 +149,7 @@ async function searchItems(
         parentId: row.parentId,
         overallRating: ownOverallVerdict(row.overallRatings),
         ...(stats.get(row.id) ?? noSessions),
+        value: itemValues.get(row.id) ?? null,
       },
       key,
     });
@@ -262,7 +265,8 @@ export const item = {
       select: itemSummaryFor(context.user.id),
       orderBy: itemOrder,
     });
-    return rows.map(withOverallVerdict);
+    const values = await itemValuesOf(prisma, collection.id, rows.map((row) => row.id), context.user.id);
+    return rows.map((row) => ({ ...withOverallVerdict(row), value: values.get(row.id) ?? null }));
   }),
 
   get: authed.item.get.handler(async ({ input, context, errors }) => {
@@ -296,6 +300,7 @@ export const item = {
           breadcrumb: await breadcrumbOf(tx, item.parentId),
           childCount: _count.children,
           ...((await sessionStatsOf(tx, [item.id])).get(item.id) ?? noSessions),
+          value: (await itemValuesOf(tx, item.collectionId, [item.id], context.user.id)).get(item.id) ?? null,
           attributes,
           fields,
         };

@@ -7,6 +7,7 @@ import {
   collectionGetInputSchema,
   collectionRenameInputSchema,
   collectionSchema,
+  collectionSetItemValueSourceInputSchema,
   collectionSummarySchema,
   levelSchema,
 } from "./collection";
@@ -32,6 +33,7 @@ import {
   itemDeleteInputSchema,
   itemDeletePreviewSchema,
   itemGetInputSchema,
+  itemListEntrySchema,
   itemListInputSchema,
   itemRenameInputSchema,
   itemSchema,
@@ -172,6 +174,12 @@ export const contract = {
     list: authed.output(z.array(collectionSummarySchema)),
     get: authed.errors(collectionNotFound).input(collectionGetInputSchema).output(collectionSchema),
     rename: authed.errors(collectionNotFound).input(collectionRenameInputSchema).output(collectionSummarySchema),
+    // Chooses which value represents the Collection's Items for every
+    // Collection Member. Setting the current source changes nothing.
+    setItemValueSource: authed
+      .errors(collectionNotFound)
+      .input(collectionSetItemValueSourceInputSchema)
+      .output(collectionSchema),
     deletePreview: authed
       .errors(collectionNotFound)
       .input(collectionGetInputSchema)
@@ -351,7 +359,7 @@ export const contract = {
     list: authed
       .errors({ NOT_FOUND: { message: "Collection or parent Item not found." } })
       .input(itemListInputSchema)
-      .output(itemSummarySchema.array()),
+      .output(itemListEntrySchema.array()),
     // Items at one Level across the Collection, filtered and sorted, a page at
     // a time. The filter and sort read only the caller's own opinions; a value
     // in a hidden field counts as not set. Items with no value to sort by come

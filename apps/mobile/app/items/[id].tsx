@@ -4,7 +4,7 @@ import { Link, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { type ComponentProps, Fragment, useState } from "react";
 import { Pressable, View } from "react-native";
 import { ItemAttributes } from "@/components/attributes";
-import { AddItem, ItemList } from "@/components/items";
+import { AddItem, ItemList, ItemValueSummary } from "@/components/items";
 import { Button, ErrorText, Loading, Screen, Section, Text } from "@/components/ui";
 import { OverallRatingControl } from "@/components/overall-rating";
 import { SessionHistory } from "@/components/sessions";
@@ -95,6 +95,13 @@ export default function ItemScreen() {
           onPress={() => router.push({ pathname: "/items/edit/[id]", params: { id } })}
         />
       </View>
+      {level ? (
+        <ItemValueSummary
+          value={item.data.value}
+          scale={level.overallVerdict.scale}
+          source={collection.data.itemValueSource}
+        />
+      ) : null}
       {level ? (
         <Section title="Overall Rating">
           <OverallRatingControl

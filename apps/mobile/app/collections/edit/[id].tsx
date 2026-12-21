@@ -3,14 +3,15 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { ConfirmDelete, RenameField } from "@/components/manage";
-import { ErrorText, Loading, Screen } from "@/components/ui";
+import { ErrorText, Hint, Loading, Screen, Section, SingleChoice } from "@/components/ui";
 import { errorMessage } from "@/lib/errors";
 import { orpc, queryClient } from "@/lib/api";
 import { describeCollectionDelete } from "@/lib/delete-preview";
+import { itemValueSourceChoices } from "@/lib/item-value";
 import { isUnavailableOffline } from "@/lib/query-cache";
 
-// Rename a Collection, or delete it after seeing how many Items and Overall
-// Ratings go with it.
+// Rename a Collection, choose which value represents its Items, or delete it
+// after seeing how many Items and Overall Ratings go with it.
 export default function EditCollection() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
@@ -21,6 +22,15 @@ export default function EditCollection() {
   const rename = useMutation(
     orpc.collection.rename.mutationOptions({
       onSuccess: () => queryClient.invalidateQueries({ queryKey: orpc.collection.key() }),
+    }),
+  );
+  const setSource = useMutation(
+    orpc.collection.setItemValueSource.mutationOptions({
+      onSuccess: (updated) => {
+        queryClient.setQueryData(orpc.collection.get.queryKey({ input: { id } }), updated);
+        // Every Item's value may have changed.
+        return queryClient.invalidateQueries({ queryKey: orpc.item.key() });
+      },
     }),
   );
   const remove = useMutation(
@@ -50,7 +60,10 @@ export default function EditCollection() {
     );
   }
 
-  const { name } = collection.data;
+  const { name, itemValueSource } = collection.data;
+  // Shown as chosen while the change is on its way.
+  const source = setSource.isPending ? setSource.variables.source : itemValueSource;
+  const sourceChoice = itemValueSourceChoices.find((c) => c.value === source);
 
   return (
     <Screen>
@@ -63,6 +76,20 @@ export default function EditCollection() {
         }
         onSave={(newName) => rename.mutate({ id, name: newName })}
       />
+      <Section title="Item value">
+        <Hint>Which value represents each Item in lists.</Hint>
+        <SingleChoice
+          label="Item value"
+          options={itemValueSourceChoices.map((c) => ({ value: c.value, label: c.label }))}
+          value={source}
+          disabled={setSource.isPending}
+          onChange={(next) => setSource.mutate({ id, source: next })}
+        />
+        {sourceChoice ? <Hint>{sourceChoice.description}</Hint> : null}
+        <ErrorText>
+          {setSource.error ? errorMessage(setSource.error, { fallback: "Couldn't change it." }) : null}
+        </ErrorText>
+      </Section>
       <ConfirmDelete
         title={`Delete ${name}`}
         open={confirming}

@@ -23,7 +23,7 @@ function toDateColumn(day: string): Date {
   return new Date(`${day}T00:00:00Z`);
 }
 
-function fromDateColumn(date: Date): string {
+export function fromDateColumn(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
@@ -31,7 +31,7 @@ function toTimeColumn(time: string): Date {
   return new Date(`1970-01-01T${time}:00Z`);
 }
 
-function fromTimeColumn(time: Date): string {
+export function fromTimeColumn(time: Date): string {
   return time.toISOString().slice(11, 16);
 }
 
