@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { fieldSchema } from "../field";
+import { clientIdSchema } from "./offline";
 import { overallRatingSchema, overallVerdictSchema } from "./rating";
 
 // The shape of any Attribute value; whether it fits its Field is checked with
@@ -22,6 +23,9 @@ export const itemSetAttributesInputSchema = z.object({
 const itemNameSchema = z.string().trim().min(1, { message: "Enter a name." }).max(200);
 
 export const itemCreateInputSchema = z.object({
+  // Generated on the phone for an Item created offline, so replaying the
+  // create yields the same Item. Omitted, the server picks one.
+  id: clientIdSchema.optional(),
   collectionId: z.string(),
   levelId: z.string(),
   // Omitted for an Item at the top Level; required at every Level below it.

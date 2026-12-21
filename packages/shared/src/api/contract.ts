@@ -46,6 +46,7 @@ import {
   levelRenameInputSchema,
   levelUpdateVerdictInputSchema,
 } from "./level";
+import { idConflict } from "./offline";
 import { overallRatingSchema, ratingClearOverallInputSchema, ratingSetOverallInputSchema } from "./rating";
 
 // Every non-auth procedure requires a signed-in User and can fail with
@@ -284,8 +285,11 @@ export const contract = {
     list: authed.errors(levelNotFound).input(fieldListInputSchema).output(fieldSchema.array()),
   },
   item: {
+    // With an `id` (generated on the phone), replaying the create returns the
+    // Item it made, as it is now. An id already used elsewhere fails with
+    // ID_CONFLICT.
     create: authed
-      .errors({ ...collectionNotFound, ...invalidStructure })
+      .errors({ ...collectionNotFound, ...invalidStructure, ...idConflict })
       .input(itemCreateInputSchema)
       .output(itemSummarySchema),
     // In sort key order (creation order by default). A parent outside the

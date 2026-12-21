@@ -1,6 +1,6 @@
 import { ORPCError } from "@orpc/client";
 import { describe, expect, it } from "vitest";
-import { errorMessage } from "./errors";
+import { errorMessage, rejectionKind } from "./errors";
 
 describe("errorMessage", () => {
   it("shows a typed error's own message", () => {
@@ -33,5 +33,19 @@ describe("errorMessage", () => {
     expect(errorMessage(new TypeError("Network request failed"), { fallback: "Couldn't add it." })).toBe(
       "Couldn't reach the server. Try again.",
     );
+  });
+});
+
+// The outbox uses this to decide between retrying a queued change and moving
+// it to "needs attention". The full rules are tested against the API.
+describe("rejectionKind", () => {
+  it("treats a refusal the contract defines as permanent", () => {
+    const error = new ORPCError("NOT_FOUND", { message: "Item not found.", defined: true });
+
+    expect(rejectionKind(error)).toBe("permanent");
+  });
+
+  it("treats a failed connection as transient", () => {
+    expect(rejectionKind(new TypeError("Network request failed"))).toBe("transient");
   });
 });

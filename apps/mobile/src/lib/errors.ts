@@ -1,5 +1,9 @@
 import { ORPCError } from "@orpc/client";
 
+// Whether a failed call is worth sending again later ("transient") or needs
+// the user ("permanent"). The rules are shared with the server's contract.
+export { type RejectionKind, rejectionKind } from "@repo/shared";
+
 // What to tell the user when a call fails. `fallback` names what failed
 // ("Couldn't delete it."). `badRequest` explains rejected input; give it only
 // for calls that take user-typed input (a name), so a call that takes none
