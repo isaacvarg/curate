@@ -1,4 +1,4 @@
-import type { Session, SessionSaveInput } from "@repo/shared";
+import type { Session, SessionParticipantInput, SessionSaveInput } from "@repo/shared";
 import { formatIsoDate } from "./attribute";
 import { plural } from "./plural";
 
@@ -17,10 +17,25 @@ export function parseSessionTime(time: string | null, day: Date): Date | null {
   return new Date(day.getFullYear(), day.getMonth(), day.getDate(), hours, minutes);
 }
 
-// A new Session happens today, now, on the phone's clock, so live logging is
-// one tap.
-export function newSessionDraft(now: Date): SessionDraft {
-  return { occurredOn: formatIsoDate(now), occurredAt: formatSessionTime(now), notes: "", usedItemIds: [] };
+// The User logging the Session, and the id (made on the phone) they take part
+// under.
+export type Logger = { participantId: string; userId: string };
+
+// The logger taking part, with nothing recorded yet.
+export function loggerParticipant(logger: Logger): SessionParticipantInput {
+  return { id: logger.participantId, person: { type: "user", userId: logger.userId }, verdict: null, fields: {}, notes: "" };
+}
+
+// A new Session happens today, now, on the phone's clock, with the logger
+// taking part, so live logging is one tap.
+export function newSessionDraft(now: Date, logger: Logger): SessionDraft {
+  return {
+    occurredOn: formatIsoDate(now),
+    occurredAt: formatSessionTime(now),
+    notes: "",
+    usedItemIds: [],
+    participants: [loggerParticipant(logger)],
+  };
 }
 
 export function sessionDraftOf(session: Session): SessionDraft {
@@ -29,12 +44,44 @@ export function sessionDraftOf(session: Session): SessionDraft {
     occurredAt: session.occurredAt,
     notes: session.notes,
     usedItemIds: session.usedItems.map((item) => item.id),
+    participants: session.participants.map((p) => ({
+      id: p.id,
+      person: { type: "user", userId: p.person.id },
+      verdict: p.verdict,
+      fields: p.fields,
+      notes: p.notes,
+    })),
   };
 }
 
-// The whole Session to save: every save sends all of it (spec #5).
-export function toSessionSave(id: string, itemId: string, draft: SessionDraft): SessionSaveInput {
-  return { id, itemId, ...draft };
+type ParticipantValue = SessionParticipantInput["fields"][string];
+
+// Sets one of a Participant's field values. Clearing it (null), blank text or
+// no options picked leaves the field out: it has no value.
+export function setParticipantValue(
+  participant: SessionParticipantInput,
+  fieldId: string,
+  value: ParticipantValue | null,
+): SessionParticipantInput {
+  const { [fieldId]: _previous, ...rest } = participant.fields;
+  const empty = value === null || (typeof value === "string" && value.trim() === "") || (Array.isArray(value) && value.length === 0);
+  return { ...participant, fields: empty ? rest : { ...rest, [fieldId]: value } };
+}
+
+// The whole Session to save: every save sends all of it (spec #5), except the
+// values of fields the Item hides now (not in `visibleFieldIds`). The editor
+// can't show those, and the server keeps them as they were.
+export function toSessionSave(
+  id: string,
+  itemId: string,
+  draft: SessionDraft,
+  visibleFieldIds: ReadonlySet<string>,
+): SessionSaveInput {
+  const participants = draft.participants.map((p) => ({
+    ...p,
+    fields: Object.fromEntries(Object.entries(p.fields).filter(([fieldId]) => visibleFieldIds.has(fieldId))),
+  }));
+  return { id, itemId, ...draft, participants };
 }
 
 export function describeSessionCount(count: number): string {

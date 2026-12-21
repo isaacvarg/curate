@@ -1,6 +1,12 @@
 import type { ObservationConfig } from "@repo/shared";
 import { describe, expect, it } from "vitest";
-import { describeObservation, parseObservationDraft, toObservationDraft } from "./observation";
+import {
+  describeObservation,
+  observationConflictMessage,
+  observationLockedMessage,
+  parseObservationDraft,
+  toObservationDraft,
+} from "./observation";
 
 describe("parseObservationDraft", () => {
   it("reads free text", () => {
@@ -51,5 +57,24 @@ describe("describeObservation", () => {
       "Multiple choice: Vanilla, Oak",
     );
     expect(describeObservation({ type: "scale", scale: { kind: "numeric", min: 1, max: 5, step: 1 } })).toBe("Scale 1–5");
+  });
+});
+
+describe("observationLockedMessage", () => {
+  it("says how many Participant values lock the type and scale", () => {
+    expect(observationLockedMessage(2)).toBe(
+      "2 Participant values are already recorded for this Observation, so its type and scale are locked: " +
+        "changing them would change what those values mean. You can still rename it and its options.",
+    );
+    expect(observationLockedMessage(1)).toMatch(/^1 Participant value is already recorded/);
+  });
+});
+
+describe("observationConflictMessage", () => {
+  it("says how many values use what the change would drop", () => {
+    expect(observationConflictMessage(1)).toBe(
+      "1 Participant value uses an option this change would remove. Keep the option, or clear that value first.",
+    );
+    expect(observationConflictMessage(4)).toMatch(/^4 Participant values use an option/);
   });
 });

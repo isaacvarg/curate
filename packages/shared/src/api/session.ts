@@ -10,6 +10,33 @@ export const sessionTimeSchema = z.iso.time({ precision: -1 });
 
 const sessionNotesSchema = z.string().trim().max(10_000);
 
+// Who a Participant is. In this slice the only User who can take part is the
+// one logging the Session; Guests come next.
+export const participantPersonInputSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("user"), userId: z.string() }),
+]);
+
+export type ParticipantPersonInput = z.infer<typeof participantPersonInputSchema>;
+
+// Any field value's shape: a number or label on a scale, text, one option id,
+// or several. Whether it fits its field is checked with `validateSession`.
+const participantValueInputSchema = z.union([z.number(), z.string(), z.array(z.string())]);
+
+// One Participant and what they recorded on the Level's Session form: the
+// Verdict (null for none), Rating field and Observation values by Field id
+// (a field with no value is left out), and notes. `id` is generated on the
+// phone.
+export const sessionParticipantInputSchema = z.object({
+  id: z.uuid(),
+  person: participantPersonInputSchema,
+  verdict: z.union([z.number(), z.string()]).nullable(),
+  fields: z.record(z.string(), participantValueInputSchema),
+  // Empty for none.
+  notes: sessionNotesSchema,
+});
+
+export type SessionParticipantInput = z.infer<typeof sessionParticipantInputSchema>;
+
 // The whole Session, saved as one unit (spec #5, developer story 56): each save
 // replaces every part of the previous one, so a save sent twice leaves the
 // same Session as sent once. `id` is generated on the phone.
@@ -24,6 +51,10 @@ export const sessionSaveInputSchema = z.object({
   // Direct child Items used alongside the Item, such as an expansion. Checked
   // with `validateSession`.
   usedItemIds: z.array(z.string()),
+  // Everyone who took part, in the order shown, each once. Empty when the
+  // logger only notes the Session, such as a game their kids played. Checked
+  // with `validateSession`.
+  participants: z.array(sessionParticipantInputSchema),
 });
 
 export type SessionSaveInput = z.infer<typeof sessionSaveInputSchema>;
@@ -33,6 +64,23 @@ export const sessionIdInputSchema = z.object({ id: z.string() });
 export const sessionListForItemInputSchema = z.object({ itemId: z.string() });
 
 const itemRefSchema = z.object({ id: z.string(), name: z.string() });
+
+export const participantPersonSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("user"), id: z.string(), name: z.string() }),
+]);
+
+// A Participant as stored. `fields` holds every stored value, including those
+// of fields the Item's Attributes now hide: they are kept, and read as absent
+// (see `visibleFields`).
+export const sessionParticipantSchema = z.object({
+  id: z.string(),
+  person: participantPersonSchema,
+  verdict: z.union([z.number(), z.string()]).nullable(),
+  fields: z.record(z.string(), participantValueInputSchema),
+  notes: z.string(),
+});
+
+export type SessionParticipant = z.infer<typeof sessionParticipantSchema>;
 
 export const sessionSchema = z.object({
   id: z.string(),
@@ -44,6 +92,8 @@ export const sessionSchema = z.object({
   notes: z.string(),
   // In the Item's child order.
   usedItems: z.array(itemRefSchema),
+  // In the order they were saved.
+  participants: z.array(sessionParticipantSchema),
   // Goes up by one with each save that changes something.
   revision: z.number().int(),
 });

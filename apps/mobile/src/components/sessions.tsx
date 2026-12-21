@@ -1,9 +1,11 @@
-import type { Session } from "@repo/shared";
+import { type Session, type SessionParticipantInput, sessionFormFields } from "@repo/shared";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { uuid } from "expo";
 import { Link, useRouter } from "expo-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { View } from "react-native";
 import { ConfirmDelete } from "@/components/manage";
+import { ParticipantCard } from "@/components/participants";
 import {
   Button,
   DateInput,
@@ -24,6 +26,7 @@ import { isUnavailableOffline } from "@/lib/query-cache";
 import {
   describeSessionCount,
   formatSessionTime,
+  loggerParticipant,
   parseSessionTime,
   type SessionDraft,
   toSessionSave,
@@ -107,15 +110,18 @@ async function refreshAfterSessionChange() {
 }
 
 // Logs a new Session (`isNew`) or edits one. Each save sends the whole
-// Session under its phone-generated `id`.
+// Session under its phone-generated `id`. `userId` is the signed-in User, the
+// logger: the only one who can take part in this slice.
 export function SessionEditor({
   id,
   itemId,
+  userId,
   initial,
   isNew,
 }: {
   id: string;
   itemId: string;
+  userId: string;
   initial: SessionDraft;
   isNew: boolean;
 }) {
@@ -128,6 +134,15 @@ export function SessionEditor({
     ...orpc.item.list.queryOptions({ input: { collectionId: item.data?.collectionId ?? "", parentId: itemId } }),
     enabled: item.data !== undefined && hasChildren,
   });
+  // The Level's Session form, with only the fields that show for this Item
+  // (item.get lists those).
+  const collection = useQuery({
+    ...orpc.collection.get.queryOptions({ input: { id: item.data?.collectionId ?? "" } }),
+    enabled: item.data !== undefined,
+  });
+  const level = collection.data?.levels.find((candidate) => candidate.id === item.data?.levelId);
+  const form = level && item.data ? sessionFormFields(level, item.data.fields) : undefined;
+  const visibleFieldIds = useMemo(() => new Set(item.data?.fields.map((field) => field.id)), [item.data]);
 
   const save = useMutation(
     orpc.session.save.mutationOptions({
@@ -150,6 +165,14 @@ export function SessionEditor({
   const day = parseIsoDate(draft.occurredOn) ?? new Date();
   const time = parseSessionTime(draft.occurredAt, day);
   const update = (change: Partial<SessionDraft>) => setDraft((current) => ({ ...current, ...change }));
+  const updateParticipant = (participant: SessionParticipantInput) =>
+    setDraft((current) => ({
+      ...current,
+      participants: current.participants.map((p) => (p.id === participant.id ? participant : p)),
+    }));
+  const removeParticipant = (participantId: string) =>
+    setDraft((current) => ({ ...current, participants: current.participants.filter((p) => p.id !== participantId) }));
+  const loggerTakesPart = draft.participants.some((p) => p.person.userId === userId);
 
   return (
     <>
@@ -202,6 +225,44 @@ export function SessionEditor({
           <Hint>Mark what you used alongside it. It counts toward their Sessions too.</Hint>
         </Section>
       ) : null}
+      <Section title="Participants">
+        {form ? (
+          <>
+            {draft.participants.map((participant) => {
+              const isLogger = participant.person.userId === userId;
+              return (
+                <ParticipantCard
+                  key={participant.id}
+                  title={isLogger ? "You" : "Participant"}
+                  participant={participant}
+                  form={form}
+                  onChange={updateParticipant}
+                  onRemove={() => removeParticipant(participant.id)}
+                  removeTitle={isLogger ? "Remove yourself" : "Remove"}
+                />
+              );
+            })}
+            {loggerTakesPart ? null : (
+              <>
+                <Button
+                  variant="secondary"
+                  title="Add yourself"
+                  onPress={() =>
+                    update({
+                      participants: [...draft.participants, loggerParticipant({ participantId: uuid.v4(), userId })],
+                    })
+                  }
+                />
+                <Hint>Leave yourself out when you weren't there, such as a game your kids played.</Hint>
+              </>
+            )}
+          </>
+        ) : (item.error && !item.data) || (collection.error && !collection.data) ? (
+          <ErrorText>Couldn't load the Session form.</ErrorText>
+        ) : (
+          <Loading offline={isUnavailableOffline(item, collection)} />
+        )}
+      </Section>
       <Section title="Notes">
         <TextField
           accessibilityLabel="Session notes"
@@ -215,8 +276,9 @@ export function SessionEditor({
         <ErrorText>{save.error ? errorMessage(save.error, { fallback: "Couldn't save the Session." }) : null}</ErrorText>
         <Button
           title={save.isPending ? "Saving…" : isNew ? "Log Session" : "Save Session"}
-          disabled={save.isPending}
-          onPress={() => save.mutate(toSessionSave(id, itemId, draft))}
+          // Saving needs the form, to know which values are hidden for this Item.
+          disabled={save.isPending || !form}
+          onPress={() => save.mutate(toSessionSave(id, itemId, draft, visibleFieldIds))}
         />
       </View>
       {isNew ? null : (

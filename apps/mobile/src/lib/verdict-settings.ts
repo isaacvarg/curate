@@ -59,3 +59,12 @@ export function scaleLockedMessage(ratingCount: number): string {
     `Clear ${pick("it", "them")} to unlock the scale. You can still rename the Verdict.`
   );
 }
+
+// Why level.setSessionFormMode refused a switch (SESSION_FORM_LOCKED).
+export function sessionFormLockedMessage(sessionCount: number): string {
+  const pick = plural(sessionCount);
+  return (
+    `${sessionCount} ${pick("Session", "Sessions")} at this Level already ${pick("has", "have")} values, ` +
+    `so its Session form can't switch: they would be read on a different form. Clear them to unlock it.`
+  );
+}

@@ -4,12 +4,15 @@ import { useLocalSearchParams } from "expo-router";
 import { SessionEditor } from "@/components/sessions";
 import { ErrorText, Loading, Screen } from "@/components/ui";
 import { orpc } from "@/lib/api";
+import { authClient } from "@/lib/auth-client";
 import { isUnavailableOffline } from "@/lib/query-cache";
 import { sessionDraftOf } from "@/lib/session";
 
-// Edits a logged Session, or deletes it after confirming.
+// Shows a logged Session with every Participant's values, to edit, or to
+// delete after confirming.
 export default function EditSession() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const userId = authClient.useSession().data?.user.id ?? "";
   const session = useQuery(orpc.session.get.queryOptions({ input: { id } }));
 
   if (session.error && !session.data) {
@@ -36,6 +39,7 @@ export default function EditSession() {
         key={session.data.revision}
         id={id}
         itemId={session.data.item.id}
+        userId={userId}
         initial={sessionDraftOf(session.data)}
         isNew={false}
       />

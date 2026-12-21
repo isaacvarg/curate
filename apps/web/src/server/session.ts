@@ -1,7 +1,17 @@
-import { type Session, type SessionSaveInput, type SessionStats, validateSession } from "@repo/shared";
+import {
+  type Session,
+  type SessionParticipant,
+  type SessionParticipantInput,
+  type SessionSaveInput,
+  type SessionStats,
+  validateSession,
+  visibleFields,
+} from "@repo/shared";
 import { Prisma } from "@/generated/prisma/client";
 import { findMemberItem, memberOf } from "./access";
 import { prisma } from "./db";
+import { attributeValuesOf, expressionLevelOf } from "./field";
+import { lockLevelForValueWrite, toLevel } from "./level";
 import { authed } from "./orpc";
 
 type Db = Prisma.TransactionClient;
@@ -24,6 +34,30 @@ function fromTimeColumn(time: Date): string {
   return time.toISOString().slice(11, 16);
 }
 
+const participantSelect = {
+  id: true,
+  user: { select: { id: true, name: true } },
+  verdictNumber: true,
+  verdictLabel: true,
+  notes: true,
+  values: { select: { fieldId: true, value: true }, orderBy: { fieldId: "asc" } },
+} satisfies Prisma.SessionParticipantSelect;
+
+type ParticipantRow = Prisma.SessionParticipantGetPayload<{ select: typeof participantSelect }>;
+
+function toParticipant(row: ParticipantRow): SessionParticipant {
+  // Every Participant is a User until Guests arrive (session_participant_person_check).
+  if (!row.user) throw new Error("A Participant has no User.");
+  return {
+    id: row.id,
+    person: { type: "user", id: row.user.id, name: row.user.name },
+    // At most one is set (session_participant_verdict_check).
+    verdict: row.verdictLabel ?? row.verdictNumber,
+    fields: Object.fromEntries(row.values.map((v) => [v.fieldId, v.value as SessionParticipant["fields"][string]])),
+    notes: row.notes,
+  };
+}
+
 const sessionSelect = {
   id: true,
   item: { select: { id: true, name: true } },
@@ -36,6 +70,7 @@ const sessionSelect = {
     // The order the Item's children are listed in.
     orderBy: [{ item: { sortKey: "asc" } }, { item: { id: "asc" } }],
   },
+  participants: { select: participantSelect, orderBy: { position: "asc" } },
 } satisfies Prisma.SessionSelect;
 
 type SessionRow = Prisma.SessionGetPayload<{ select: typeof sessionSelect }>;
@@ -48,13 +83,25 @@ function toSession(row: SessionRow): Session {
     occurredAt: row.occurredAt && fromTimeColumn(row.occurredAt),
     notes: row.notes,
     usedItems: row.usedItems.map((used) => used.item),
+    participants: row.participants.map(toParticipant),
     revision: row.revision,
   };
 }
 
+// A Participant as the save would store it: one comparable form for both the
+// incoming save and the stored row. Values are keyed in Field id order.
+function participantState(p: SessionParticipantInput | SessionParticipant) {
+  const userId = "userId" in p.person ? p.person.userId : p.person.id;
+  const fields = Object.keys(p.fields)
+    .sort()
+    .map((fieldId) => [fieldId, p.fields[fieldId]]);
+  return JSON.stringify([p.id, p.person.type, userId, p.verdict, p.notes, fields]);
+}
+
 // Whether the stored Session already is what the save asks for, so saving it
-// again would change nothing.
-function sameSession(row: SessionRow, input: SessionSaveInput): boolean {
+// again would change nothing. `participants` are the save's, as they would be
+// stored.
+function sameSession(row: SessionRow, input: SessionSaveInput, participants: SessionParticipantInput[]): boolean {
   const stored = toSession(row);
   const usedIds = new Set(stored.usedItems.map((used) => used.id));
   return (
@@ -62,8 +109,48 @@ function sameSession(row: SessionRow, input: SessionSaveInput): boolean {
     stored.occurredAt === input.occurredAt &&
     stored.notes === input.notes &&
     usedIds.size === input.usedItemIds.length &&
-    input.usedItemIds.every((id) => usedIds.has(id))
+    input.usedItemIds.every((id) => usedIds.has(id)) &&
+    stored.participants.length === participants.length &&
+    stored.participants.every((p, i) => participantState(p) === participantState(participants[i] as SessionParticipantInput))
   );
+}
+
+// Stored values of fields the Item's Attributes now hide are kept by every
+// save: the phone can't see them to send them back. They stay with the same
+// Participant (same id, same person).
+function keepHiddenValues(
+  participants: SessionParticipantInput[],
+  stored: SessionParticipant[],
+  visibleIds: ReadonlySet<string>,
+): SessionParticipantInput[] {
+  const byId = new Map(stored.map((p) => [p.id, p]));
+  return participants.map((p) => {
+    const before = byId.get(p.id);
+    if (!before || before.person.id !== p.person.userId) return p;
+    const hidden = Object.entries(before.fields).filter(([fieldId]) => !visibleIds.has(fieldId));
+    return hidden.length === 0 ? p : { ...p, fields: { ...p.fields, ...Object.fromEntries(hidden) } };
+  });
+}
+
+// Replaces every Participant of the Session, with their values.
+async function writeParticipants(db: Db, sessionId: string, participants: SessionParticipantInput[]) {
+  await db.sessionParticipant.deleteMany({ where: { sessionId } });
+  await db.sessionParticipant.createMany({
+    data: participants.map((p, position) => ({
+      id: p.id,
+      sessionId,
+      userId: p.person.userId,
+      position,
+      verdictNumber: typeof p.verdict === "number" ? p.verdict : null,
+      verdictLabel: typeof p.verdict === "string" ? p.verdict : null,
+      notes: p.notes,
+    })),
+  });
+  await db.sessionParticipantValue.createMany({
+    data: participants.flatMap((p) =>
+      Object.entries(p.fields).map(([fieldId, value]) => ({ participantId: p.id, fieldId, value })),
+    ),
+  });
 }
 
 // Locks the Session's row until commit, so two saves (or a save and a delete)
@@ -115,12 +202,38 @@ export const session = {
       const item = await findMemberItem(tx, input.itemId, context.user.id);
       if (!item) throw errors.NOT_FOUND();
 
+      // Held until commit, so the Session form (its mode, its Verdict's
+      // scale, which fields show) can't change between the checks below and
+      // the write, nor a lock on it count Participant values without these.
+      await lockLevelForValueWrite(tx, item.levelId);
+      // Likewise each Field's scale or configuration (field.updateScale and
+      // field.updateConfig lock the row for update).
+      await tx.$queryRaw`select id from field where "levelId" = ${item.levelId} for share`;
+
       // Locked for share so item.delete (which locks for update) can't remove
       // a used child between this check and the write.
       const children = await tx.$queryRaw<{ id: string }[]>`
         select id from item where "parentId" = ${item.id} for share`;
-      const checked = validateSession(input, { childItemIds: children.map((child) => child.id) });
+      const levelRow = await tx.level.findUniqueOrThrow({ where: { id: item.levelId } });
+      const expressionLevel = await expressionLevelOf(tx, item.levelId);
+      const attributes = await attributeValuesOf(tx, item.id);
+      const checked = validateSession(input, {
+        childItemIds: children.map((child) => child.id),
+        loggerId: context.user.id,
+        level: toLevel(levelRow),
+        fields: expressionLevel.fields,
+        attributes,
+      });
       if (!checked.success) throw errors.INVALID_SESSION({ data: { issues: checked.issues } });
+
+      // A Participant id belongs to one Session for good.
+      const participantIds = checked.participants.map((p) => p.id);
+      if (participantIds.length > 0) {
+        const elsewhere = await tx.sessionParticipant.count({
+          where: { id: { in: participantIds }, sessionId: { not: input.id } },
+        });
+        if (elsewhere > 0) throw errors.ID_CONFLICT();
+      }
 
       const header = {
         occurredOn: toDateColumn(input.occurredOn),
@@ -139,6 +252,7 @@ export const session = {
         });
         if (count === 1) {
           await tx.sessionUsedItem.createMany({ data: usedRows });
+          await writeParticipants(tx, input.id, checked.participants);
           return toSession(await tx.session.findUniqueOrThrow({ where: { id: input.id }, select: sessionSelect }));
         }
         existing = await lockSession(tx, input.id);
@@ -149,10 +263,13 @@ export const session = {
       if (existing.loggedById !== context.user.id || existing.itemId !== item.id) throw errors.SESSION_ID_TAKEN();
 
       const stored = await tx.session.findUniqueOrThrow({ where: { id: input.id }, select: sessionSelect });
-      if (sameSession(stored, input)) return toSession(stored);
+      const visibleIds = new Set(visibleFields(expressionLevel, { attributes, ratings: {} }).map((f) => f.id));
+      const participants = keepHiddenValues(checked.participants, toSession(stored).participants, visibleIds);
+      if (sameSession(stored, input, participants)) return toSession(stored);
 
       await tx.sessionUsedItem.deleteMany({ where: { sessionId: input.id } });
       await tx.sessionUsedItem.createMany({ data: usedRows });
+      await writeParticipants(tx, input.id, participants);
       const row = await tx.session.update({
         where: { id: input.id },
         data: { ...header, revision: { increment: 1 } },
