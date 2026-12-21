@@ -29,6 +29,7 @@ export {
   type ItemSummary,
   SEARCH_PAGE_SIZE_MAX,
 } from "./api/item";
+export { clientIdSchema, idConflict, type RejectionKind, rejectionKind } from "./api/offline";
 export type { OverallRating, OverallVerdict, RatingFieldValues } from "./api/rating";
 export {
   type AttributeConfig,

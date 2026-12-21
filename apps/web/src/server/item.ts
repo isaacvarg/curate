@@ -182,6 +182,28 @@ export const item = {
       // The Collection lock keeps level.removeDeepest from removing the Level
       // between this check and the insert.
       if (!(await lockCollection(tx, input.collectionId, context.user.id))) throw errors.NOT_FOUND();
+
+      // A replay of a create made offline: the Item is already there, so
+      // return it as it is now. The Collection lock makes concurrent replays
+      // into one Collection wait for each other. The same id anywhere else is
+      // a different Item, perhaps another User's, so it's neither returned nor
+      // changed.
+      if (input.id !== undefined) {
+        const existing = await tx.item.findUnique({
+          where: { id: input.id },
+          select: { ...itemSummaryFor(context.user.id), collectionId: true },
+        });
+        if (existing) {
+          const { collectionId, ...summary } = existing;
+          const samePlace =
+            collectionId === input.collectionId &&
+            summary.levelId === input.levelId &&
+            summary.parentId === (input.parentId ?? null);
+          if (!samePlace) throw errors.ID_CONFLICT();
+          return withOverallVerdict(summary);
+        }
+      }
+
       const level = await tx.level.findFirst({ where: { id: input.levelId, collectionId: input.collectionId } });
       if (!level) throw errors.INVALID_STRUCTURE();
 
@@ -206,6 +228,7 @@ export const item = {
 
       const created = await tx.item.create({
         data: {
+          id: input.id,
           collectionId: input.collectionId,
           levelId: level.id,
           levelPosition: level.position,
