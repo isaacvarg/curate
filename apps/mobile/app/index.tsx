@@ -34,7 +34,12 @@ export default function Collections() {
           <ListRow title={item.name} {...position} />
         </Link>
       )}
-      footer={<Button variant="text" title="Sign out" onPress={signOut} />}
+      footer={
+        <>
+          <Button variant="text" title="Your Guests" onPress={() => router.push("/guests")} />
+          <Button variant="text" title="Sign out" onPress={signOut} />
+        </>
+      }
     />
   );
 }
