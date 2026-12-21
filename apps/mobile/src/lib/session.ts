@@ -135,13 +135,21 @@ export function describeSessionCount(count: number): string {
 type Named = { id: string; name: string };
 
 // The Session as it will read once saved, shown while its save waits to be
-// sent: used Items in the Item's child order, Participants with their names.
-// `revision` is the one the edit started from (0 for a new Session).
+// sent: used Items in the Item's child order, Participants with their names
+// (a Guest's from `guests`, the logger's Guests). `revision` is the one the
+// edit started from (0 for a new Session).
 export function shownSessionOf(
   save: SessionSaveInput,
-  { item, children, logger, revision }: { item: Named; children: readonly Named[]; logger: Named; revision: number },
+  {
+    item,
+    children,
+    logger,
+    guests,
+    revision,
+  }: { item: Named; children: readonly Named[]; logger: Named; guests: readonly Named[]; revision: number },
 ): Session {
   const used = new Set(save.usedItemIds);
+  const guestName = (guestId: string) => guests.find((guest) => guest.id === guestId)?.name ?? "";
   return {
     id: save.id,
     item: { id: item.id, name: item.name },
@@ -154,7 +162,7 @@ export function shownSessionOf(
       person:
         p.person.type === "user"
           ? { type: "user", id: p.person.userId, name: p.person.userId === logger.id ? logger.name : "" }
-          : { type: "guest", id: p.person.guestId, name: "" },
+          : { type: "guest", id: p.person.guestId, name: guestName(p.person.guestId) },
       verdict: p.verdict,
       fields: p.fields,
       notes: p.notes.trim(),

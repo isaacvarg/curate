@@ -306,6 +306,24 @@ describe("Session sync", () => {
     expect(sessionsShown(wingspan.id, [], sync.changes())).toEqual([{ ...shownOf(refused), sync: "needs-attention" }]);
   });
 
+  it("queues a Session with a Guest Participant behind any queued write of that Guest", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const { sync } = await open(server);
+
+    const save = saveInput("s1", {
+      participants: [
+        { id: "00000000-0000-4000-8000-000000000001", person: { type: "guest", guestId: "sam" }, verdict: null, fields: {}, notes: "" },
+      ],
+    });
+    const result = await sync.saveSession(save, { shown: shownOf(save), context: { ...context, guestIds: ["sam"] } });
+
+    expect(result).toEqual({ success: true });
+    // A Guest upsert is queued under the Guest's id, so the save waits on it
+    // (and is held if it's parked).
+    expect(sync.changes()[0]?.mutation.refs).toContain("sam");
+  });
+
   it("keeps a change pending while the server fails for a while", async () => {
     const server = fakeServer();
     const { sync } = await open(server);

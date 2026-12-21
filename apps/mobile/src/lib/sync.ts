@@ -139,7 +139,9 @@ export async function openSync({
       await outbox.enqueue({
         kind: "session.save",
         recordId: save.id,
-        refs: [save.itemId, ...save.usedItemIds],
+        // Its Item, used Items and Guests: it waits behind any queued write of
+        // them, and is held if one is parked.
+        refs: [save.itemId, ...save.usedItemIds, ...guestIdsOf(save)],
         input: { save, shown },
       });
       void outbox.flush();
@@ -173,6 +175,11 @@ export async function openSync({
 }
 
 export type Sync = Awaited<ReturnType<typeof openSync>>;
+
+// The Guests taking part in the Session. A Guest's write is queued under its id.
+function guestIdsOf(save: SessionSaveInput): string[] {
+  return save.participants.flatMap((p) => (p.person.type === "guest" ? [p.person.guestId] : []));
+}
 
 // The Item whose history a `session.listForItem` query holds, from its key.
 function historyItemId(queryKey: QueryKey): string | undefined {

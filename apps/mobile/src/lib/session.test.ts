@@ -1,4 +1,4 @@
-import type { Session } from "@repo/shared";
+import type { Session, SessionSaveInput } from "@repo/shared";
 import { describe, expect, it } from "vitest";
 import {
   describeSessionCount,
@@ -205,6 +205,7 @@ describe("shownSessionOf", () => {
         { id: "oceania", name: "Oceania Expansion" },
       ],
       logger: { id: "me", name: "Isaac" },
+      guests: [],
       revision: 3,
     });
 
@@ -223,6 +224,37 @@ describe("shownSessionOf", () => {
       ],
       revision: 3,
     });
+  });
+
+  it("names each Guest Participant from the logger's Guests", () => {
+    const save: SessionSaveInput = {
+      id: "s1",
+      itemId: "wingspan",
+      occurredOn: "2026-12-19",
+      occurredAt: null,
+      notes: "",
+      usedItemIds: [],
+      participants: [
+        { id: me.participantId, person: { type: "user", userId: "me" }, verdict: 8, fields: {}, notes: "" },
+        { id: "p2", person: { type: "guest", guestId: "sam" }, verdict: 6, fields: { fun: 3 }, notes: " Close " },
+      ],
+    };
+
+    const shown = shownSessionOf(save, {
+      item: { id: "wingspan", name: "Wingspan" },
+      children: [],
+      logger: { id: "me", name: "Isaac" },
+      guests: [
+        { id: "ana", name: "Ana" },
+        { id: "sam", name: "Sam" },
+      ],
+      revision: 0,
+    });
+
+    expect(shown.participants).toEqual([
+      { id: me.participantId, person: { type: "user", id: "me", name: "Isaac" }, verdict: 8, fields: {}, notes: "" },
+      { id: "p2", person: { type: "guest", id: "sam", name: "Sam" }, verdict: 6, fields: { fun: 3 }, notes: "Close" },
+    ]);
   });
 });
 

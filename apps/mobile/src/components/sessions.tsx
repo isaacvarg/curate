@@ -193,6 +193,7 @@ export function SessionEditor({
         item: item.data,
         children: childItems,
         logger: { id: userId, name: userName },
+        guests: guestList,
         revision,
       }),
       context: {
