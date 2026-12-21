@@ -44,6 +44,8 @@ import {
   levelAppendDeepestInputSchema,
   levelRemoveDeepestInputSchema,
   levelRenameInputSchema,
+  levelSetSessionFormModeInputSchema,
+  levelUpdateSessionVerdictInputSchema,
   levelUpdateVerdictInputSchema,
 } from "./level";
 import { idConflict } from "./offline";
@@ -200,6 +202,23 @@ export const contract = {
         },
       })
       .input(levelUpdateVerdictInputSchema)
+      .output(levelSchema),
+    // The first switch to "own" gives the Level a Session Verdict copied from
+    // its Overall Verdict. Switching back to "sameAsOverall" keeps that Session
+    // Verdict and the session Rating fields, unused, for a later switch back.
+    // Setting the current mode changes nothing.
+    setSessionFormMode: authed.errors(levelNotFound).input(levelSetSessionFormModeInputSchema).output(levelSchema),
+    // Renames and/or rescales the Session Verdict, under the same scale rules
+    // as the Overall Verdict. Only a Level with its own Session form has one
+    // to change.
+    updateSessionVerdict: authed
+      .errors({
+        ...levelNotFound,
+        SAME_AS_OVERALL: {
+          message: "This Level's Session form is the same as Overall. Give it its own form first.",
+        },
+      })
+      .input(levelUpdateSessionVerdictInputSchema)
       .output(levelSchema),
   },
   field: {

@@ -1,4 +1,11 @@
-import { defaultVerdict, type Level, sameRatingScale, type RatingScale, ratingScaleSchema } from "@repo/shared";
+import {
+  defaultVerdict,
+  type Level,
+  sameRatingScale,
+  type RatingScale,
+  ratingScaleSchema,
+  type SessionForm,
+} from "@repo/shared";
 import type { Prisma } from "@/generated/prisma/client";
 import { findMemberCollection, findMemberLevel } from "./access";
 import { prisma } from "./db";
@@ -6,7 +13,14 @@ import { authed } from "./orpc";
 
 type LevelRow = Pick<
   Prisma.LevelGetPayload<object>,
-  "id" | "name" | "position" | "overallVerdictName" | "overallVerdictScale"
+  | "id"
+  | "name"
+  | "position"
+  | "overallVerdictName"
+  | "overallVerdictScale"
+  | "sessionFormMode"
+  | "sessionVerdictName"
+  | "sessionVerdictScale"
 >;
 
 // A stored Level's Overall Verdict scale (a Json column), checked on read.
@@ -20,6 +34,18 @@ export function toLevel(level: LevelRow): Level {
     name: level.name,
     position: level.position,
     overallVerdict: { name: level.overallVerdictName, scale: overallVerdictScaleOf(level) },
+    sessionForm: sessionFormOf(level),
+  };
+}
+
+// The stored Session Verdict is kept while the Level is "sameAsOverall", so a
+// switch back to "own" finds it again; it is only shown in "own" mode.
+function sessionFormOf(level: Pick<LevelRow, "sessionFormMode" | "sessionVerdictName" | "sessionVerdictScale">): SessionForm {
+  if (level.sessionFormMode === "sameAsOverall") return { mode: "sameAsOverall" };
+  if (level.sessionVerdictName === null) throw new Error("A Level with its own Session form has no Session Verdict.");
+  return {
+    mode: "own",
+    verdict: { name: level.sessionVerdictName, scale: ratingScaleSchema.parse(level.sessionVerdictScale) },
   };
 }
 
@@ -91,6 +117,48 @@ export const level = {
       const row = await tx.level.update({
         where: { id: found.id },
         data: { overallVerdictName: input.name, overallVerdictScale: scaleChanges ? input.scale : undefined },
+      });
+      return toLevel(row);
+    });
+  }),
+
+  setSessionFormMode: authed.level.setSessionFormMode.handler(async ({ input, context, errors }) => {
+    return prisma.$transaction(async (tx) => {
+      const found = await findMemberLevel(tx, input.id, context.user.id);
+      if (!found) throw errors.NOT_FOUND();
+      // The same row lock as a Verdict scale change, so a check on Session
+      // values made here holds until commit.
+      await lockLevelVerdict(tx, found.id, "update");
+      const current = await tx.level.findUniqueOrThrow({ where: { id: found.id } });
+      // The first time it gets its own form, the Session Verdict starts as a
+      // copy of the Overall Verdict.
+      const firstOwn = input.mode === "own" && current.sessionVerdictName === null;
+      const row = await tx.level.update({
+        where: { id: found.id },
+        data: {
+          sessionFormMode: input.mode,
+          ...(firstOwn
+            ? { sessionVerdictName: current.overallVerdictName, sessionVerdictScale: overallVerdictScaleOf(current) }
+            : {}),
+        },
+      });
+      return toLevel(row);
+    });
+  }),
+
+  updateSessionVerdict: authed.level.updateSessionVerdict.handler(async ({ input, context, errors }) => {
+    return prisma.$transaction(async (tx) => {
+      const found = await findMemberLevel(tx, input.id, context.user.id);
+      if (!found) throw errors.NOT_FOUND();
+      await lockLevelVerdict(tx, found.id, "update");
+      const { sessionFormMode } = await tx.level.findUniqueOrThrow({
+        where: { id: found.id },
+        select: { sessionFormMode: true },
+      });
+      if (sessionFormMode !== "own") throw errors.SAME_AS_OVERALL();
+      const row = await tx.level.update({
+        where: { id: found.id },
+        data: { sessionVerdictName: input.name, sessionVerdictScale: input.scale },
       });
       return toLevel(row);
     });
