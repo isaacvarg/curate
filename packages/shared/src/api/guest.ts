@@ -16,6 +16,31 @@ export const guestUpsertInputSchema = z.object({
 
 export type GuestUpsertInput = z.infer<typeof guestUpsertInputSchema>;
 
+export const guestRenameInputSchema = z.object({
+  id: z.string(),
+  name: guestNameSchema,
+});
+
+export type GuestRenameInput = z.infer<typeof guestRenameInputSchema>;
+
+export const guestIdInputSchema = z.object({ id: z.string() });
+
+// Folds the source Guest into the target, so duplicates ("Sammy" and "Sam")
+// become one history. Where both took part in one Session, merging would
+// lose the source's values there, so it needs `keepTargetValues`.
+export const guestMergeInputSchema = z
+  .object({
+    sourceId: z.string(),
+    targetId: z.string(),
+    keepTargetValues: z.boolean().default(false),
+  })
+  .refine((input) => input.sourceId !== input.targetId, {
+    message: "A Guest can't be merged into itself.",
+    path: ["targetId"],
+  });
+
+export type GuestMergeInput = z.input<typeof guestMergeInputSchema>;
+
 export const guestSchema = z.object({
   id: z.string(),
   name: z.string(),

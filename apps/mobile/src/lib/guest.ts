@@ -1,4 +1,5 @@
 import { type Guest, guestNameKey } from "@repo/shared";
+import { plural } from "./plural";
 
 // The Participant picker's view of the User's Guest list: which Guests to
 // offer for what's typed, and whether to offer creating a new one.
@@ -28,4 +29,27 @@ export function withGuest(guests: readonly Guest[] | undefined, guest: Guest): G
   return [...(guests ?? []).filter((g) => g.id !== guest.id), guest].sort(
     (a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );
+}
+
+function sessions(n: number) {
+  return `${n} ${plural(n)("Session", "Sessions")}`;
+}
+
+// What the user reads before merging `source` into `target`. With
+// `sharedSessionCount` (from GUESTS_SHARE_SESSIONS), it says what merging
+// anyway gives up.
+export function describeGuestMerge(source: string, target: string, sharedSessionCount: number | null): string {
+  if (sharedSessionCount === null) {
+    return `Every Session with ${source} will show ${target} instead, keeping what ${source} recorded. ${source} goes from your Guests.`;
+  }
+  return `${source} and ${target} are both in ${sessions(sharedSessionCount)}. Merging keeps ${target}'s values there and deletes ${source}'s. Every other Session with ${source} will show ${target} instead.`;
+}
+
+// What the user reads before deleting a Guest, or with `sessionCount` (from
+// GUEST_IN_USE) why they can't.
+export function describeGuestDelete(name: string, sessionCount: number | null): string {
+  if (sessionCount === null) {
+    return `${name} goes from your Guests. A Guest who is in any Session can't be deleted; merge them into another Guest instead.`;
+  }
+  return `${name} is in ${sessions(sessionCount)}, so they can't be deleted. Merge them into another Guest instead.`;
 }
