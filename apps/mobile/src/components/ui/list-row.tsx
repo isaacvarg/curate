@@ -13,6 +13,7 @@ export function ListRow({
   title,
   detail,
   subtitle,
+  badge,
   first,
   last,
   ...props
@@ -22,6 +23,8 @@ export function ListRow({
   detail?: string;
   // A line under the title, such as "only when Genre is Fiction".
   subtitle?: string;
+  // A short status after the title, such as "Not yet synced".
+  badge?: string;
   first: boolean;
   last: boolean;
 }) {
@@ -51,6 +54,25 @@ export function ListRow({
     >
       <View style={{ flex: 1 }}>
         <Text variant="body">{title}</Text>
+        {badge ? (
+          // DESIGN.md shared-field-badge: a pill, with a hairline so it shows on the row's surface.
+          <View
+            style={{
+              alignSelf: "flex-start",
+              justifyContent: "center",
+              minHeight: 22,
+              paddingHorizontal: spacing.sm,
+              borderRadius: radii.pill,
+              borderWidth: 1,
+              borderColor: colors.line,
+              backgroundColor: colors.surface,
+            }}
+          >
+            <Text variant="micro" tone="ink-muted">
+              {badge}
+            </Text>
+          </View>
+        ) : null}
         {subtitle ? (
           <Text variant="meta" tone="ink-muted">
             {subtitle}

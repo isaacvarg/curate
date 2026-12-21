@@ -138,6 +138,38 @@ describe("outbox", () => {
       outbox.close();
     });
 
+    it("tries again at once when asked to flush while a send is failing", async () => {
+      vi.useFakeTimers({ now: 0 });
+      let attempts = 0;
+      let dropConnection: () => void = () => {};
+      const transport = {
+        send: () => {
+          attempts++;
+          // The first send started offline; the connection is back by the second.
+          if (attempts > 1) return Promise.resolve();
+          return new Promise<void>((_, reject) => {
+            dropConnection = () => reject(offline());
+          });
+        },
+      };
+      const outbox = await openOutbox({
+        transport,
+        storage: memoryStorage(),
+        retry: { baseDelayMs: 60_000, maxDelayMs: 60_000 },
+      });
+      await outbox.enqueue(createItem("i1", "Lager"));
+      void outbox.flush();
+
+      // Back online while the first send is still failing.
+      const reconnected = outbox.flush();
+      dropConnection();
+      await reconnected;
+
+      expect(attempts).toBe(2);
+      expect(outbox.entries()).toEqual([]);
+      outbox.close();
+    });
+
     it("stops retrying once closed", async () => {
       vi.useFakeTimers({ now: 0 });
       const server = fakeServer();
@@ -271,5 +303,21 @@ describe("outbox", () => {
 
     const ids = after.entries().map((e) => e.id);
     expect(new Set(ids).size).toBe(2);
+  });
+
+  it("tells subscribers each time its entries change, until they unsubscribe", async () => {
+    const server = fakeServer();
+    const outbox = await openOutbox({ transport: server.transport, storage: memoryStorage() });
+    const seen: string[][] = [];
+    const unsubscribe = outbox.subscribe(() => seen.push(outbox.entries().map((e) => `${e.mutation.recordId} ${e.status}`)));
+
+    await outbox.enqueue(upsertGuest("g1", "Sam"));
+    server.failWith((m) => (m.recordId === "s1" ? new PermanentRejection("Item deleted.") : undefined));
+    await outbox.enqueue(saveSession("s1"));
+    await outbox.flush();
+    unsubscribe();
+    await outbox.enqueue(createItem("i1", "Lager"));
+
+    expect(seen).toEqual([["g1 pending"], ["g1 pending", "s1 pending"], ["s1 pending"], ["s1 needs-attention"]]);
   });
 });

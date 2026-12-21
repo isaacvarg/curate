@@ -1,4 +1,4 @@
-import type { Session, SessionParticipantInput, SessionSaveInput } from "@repo/shared";
+import type { Session, SessionIssue, SessionParticipantInput, SessionSaveInput } from "@repo/shared";
 import { formatIsoDate } from "./attribute";
 import { plural } from "./plural";
 
@@ -88,3 +88,60 @@ export function describeSessionCount(count: number): string {
   if (count === 0) return "No Sessions yet";
   return `${count} ${plural(count)("Session", "Sessions")}`;
 }
+
+type Named = { id: string; name: string };
+
+// The Session as it will read once saved, shown while its save waits to be
+// sent: used Items in the Item's child order, Participants with their names.
+// `revision` is the one the edit started from (0 for a new Session).
+export function shownSessionOf(
+  save: SessionSaveInput,
+  { item, children, logger, revision }: { item: Named; children: readonly Named[]; logger: Named; revision: number },
+): Session {
+  const used = new Set(save.usedItemIds);
+  return {
+    id: save.id,
+    item: { id: item.id, name: item.name },
+    occurredOn: save.occurredOn,
+    occurredAt: save.occurredAt,
+    notes: save.notes.trim(),
+    usedItems: children.filter((child) => used.has(child.id)).map(({ id, name }) => ({ id, name })),
+    participants: save.participants.map((p) => ({
+      id: p.id,
+      person: { type: "user", id: p.person.userId, name: p.person.userId === logger.id ? logger.name : "" },
+      verdict: p.verdict,
+      fields: p.fields,
+      notes: p.notes.trim(),
+    })),
+    revision,
+  };
+}
+
+// What to fix, for the Session's broken rules as the phone found them before
+// queuing the save. One line per problem, naming the field where there is one.
+export function describeSessionIssues(issues: readonly SessionIssue[], fields: readonly Named[]): string[] {
+  const fieldName = (fieldId: string) => fields.find((f) => f.id === fieldId)?.name ?? "A field";
+  const lines = issues.map((issue) => {
+    switch (issue.kind) {
+      case "usedItemNotChild":
+        return "Something marked as used isn't part of this Item.";
+      case "usedItemRepeated":
+        return "Something is marked as used twice.";
+      case "participantIdRepeated":
+      case "participantRepeated":
+        return "Someone is listed twice.";
+      case "participantNotAllowed":
+        return "Someone listed can't take part in this Session.";
+      case "verdictOutOfScale":
+        return `Verdict: ${issue.message}`;
+      case "fieldNotOnForm":
+        return `${fieldName(issue.fieldId)} isn't asked on this Session form.`;
+      case "fieldHidden":
+        return `${fieldName(issue.fieldId)} doesn't apply to this Item.`;
+      case "invalidValue":
+        return `${fieldName(issue.fieldId)}: ${issue.message}`;
+    }
+  });
+  return [...new Set(lines)];
+}
+

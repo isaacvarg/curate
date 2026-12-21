@@ -1,11 +1,12 @@
 import { type Session, type SessionParticipantInput, sessionFormFields } from "@repo/shared";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { uuid } from "expo";
 import { Link, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import { View } from "react-native";
 import { ConfirmDelete } from "@/components/manage";
 import { ParticipantCard } from "@/components/participants";
+import { SyncStatus, useSync, useSyncChanges } from "@/components/sync";
 import {
   Button,
   DateInput,
@@ -19,18 +20,21 @@ import {
   Text,
   TextField,
 } from "@/components/ui";
-import { orpc, queryClient } from "@/lib/api";
+import { orpc } from "@/lib/api";
 import { formatIsoDate, parseIsoDate } from "@/lib/attribute";
-import { errorMessage } from "@/lib/errors";
+import { authClient } from "@/lib/auth-client";
 import { isUnavailableOffline } from "@/lib/query-cache";
 import {
   describeSessionCount,
+  describeSessionIssues,
   formatSessionTime,
   loggerParticipant,
   parseSessionTime,
   type SessionDraft,
+  shownSessionOf,
   toSessionSave,
 } from "@/lib/session";
+import { type ShownSession, sessionsShown } from "@/lib/sync";
 import { spacing } from "@/theme";
 
 // "19 Dec 2026, 19:30" in the phone's own format, or the day alone.
@@ -53,9 +57,16 @@ function describeRow(session: Session, itemId: string): string | undefined {
   return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
+// How a Session's row says its change hasn't reached the server yet.
+function syncBadge(session: ShownSession): string | undefined {
+  if (session.sync === "needs-attention") return "Needs attention";
+  return session.sync ? "Not yet synced" : undefined;
+}
+
 // An Item's Sessions: how many and when last, the button to log one, and
 // the history newest first. A child Item's history includes its parent's
-// Sessions it was used in.
+// Sessions it was used in. Changes still waiting to sync show at once, with
+// a badge, and count.
 export function SessionHistory({
   itemId,
   sessionCount,
@@ -67,30 +78,38 @@ export function SessionHistory({
 }) {
   const router = useRouter();
   const sessions = useQuery(orpc.session.listForItem.queryOptions({ input: { itemId } }));
-  const last = lastSessionOn ? parseIsoDate(lastSessionOn) : null;
+  const changes = useSyncChanges();
+  const shown = sessions.data ? sessionsShown(itemId, sessions.data, changes) : undefined;
+  // The history holds every Session the count does, so with it loaded both
+  // come from it and include what's waiting to sync.
+  const count = shown ? shown.length : sessionCount;
+  const lastOn = shown ? (shown[0]?.occurredOn ?? null) : lastSessionOn;
+  const last = lastOn ? parseIsoDate(lastOn) : null;
 
   return (
     <Section title="Sessions">
       <Text variant="ui" tone="ink-muted">
-        {describeSessionCount(sessionCount)}
+        {describeSessionCount(count)}
         {last ? ` · last ${last.toLocaleDateString(undefined, { dateStyle: "medium" })}` : ""}
       </Text>
+      <SyncStatus />
       <Button title="Log Session" onPress={() => router.push({ pathname: "/sessions/new", params: { itemId } })} />
-      {!sessions.data ? (
+      {!shown ? (
         sessions.error ? (
           <ErrorText>Couldn't load the Sessions.</ErrorText>
         ) : (
           <Loading offline={isUnavailableOffline(sessions)} />
         )
-      ) : sessions.data.length === 0 ? null : (
+      ) : shown.length === 0 ? null : (
         <View>
-          {sessions.data.map((session, index) => (
+          {shown.map((session, index) => (
             <Link key={session.id} href={{ pathname: "/sessions/[id]", params: { id: session.id } }} asChild>
               <ListRow
                 title={describeWhen(session)}
                 subtitle={describeRow(session, itemId)}
+                badge={syncBadge(session)}
                 first={index === 0}
-                last={index === (sessions.data?.length ?? 0) - 1}
+                last={index === shown.length - 1}
               />
             </Link>
           ))}
@@ -100,32 +119,30 @@ export function SessionHistory({
   );
 }
 
-// After a Session is saved or deleted: every history and count may change,
-// on its Item and on the children it used.
-async function refreshAfterSessionChange() {
-  await Promise.all([
-    queryClient.invalidateQueries({ queryKey: orpc.session.key() }),
-    queryClient.invalidateQueries({ queryKey: orpc.item.key() }),
-  ]);
-}
-
-// Logs a new Session (`isNew`) or edits one. Each save sends the whole
-// Session under its phone-generated `id`. `userId` is the signed-in User, the
-// logger: the only one who can take part in this slice.
+// Logs a new Session (`isNew`) or edits one, from `revision`. Each save is
+// checked on the phone with the shared rules, then queued to send the whole
+// Session under its phone-generated `id`: it shows at once, with or without a
+// connection. `userId` is the signed-in User, the logger: the only one who can
+// take part in this slice.
 export function SessionEditor({
   id,
   itemId,
   userId,
   initial,
   isNew,
+  revision = 0,
 }: {
   id: string;
   itemId: string;
   userId: string;
   initial: SessionDraft;
   isNew: boolean;
+  revision?: number;
 }) {
   const router = useRouter();
+  const sync = useSync();
+  const userName = authClient.useSession().data?.user.name ?? "";
+  const [issues, setIssues] = useState<string[]>([]);
   const [draft, setDraft] = useState(initial);
   const [confirming, setConfirming] = useState(false);
   const item = useQuery(orpc.item.get.queryOptions({ input: { id: itemId } }));
@@ -140,27 +157,46 @@ export function SessionEditor({
     ...orpc.collection.get.queryOptions({ input: { id: item.data?.collectionId ?? "" } }),
     enabled: item.data !== undefined,
   });
+  // All of the Level's fields, hidden ones too: the shared rules check
+  // visibility from them (item.get lists only the visible ones).
+  const levelFields = useQuery({
+    ...orpc.field.list.queryOptions({ input: { levelId: item.data?.levelId ?? "" } }),
+    enabled: item.data !== undefined,
+  });
   const level = collection.data?.levels.find((candidate) => candidate.id === item.data?.levelId);
   const form = level && item.data ? sessionFormFields(level, item.data.fields) : undefined;
   const visibleFieldIds = useMemo(() => new Set(item.data?.fields.map((field) => field.id)), [item.data]);
+  // Everything the phone checks a save against, from what's been loaded or cached.
+  const childItems = hasChildren ? children.data : [];
+  const ready = form !== undefined && levelFields.data !== undefined && childItems !== undefined && sync !== undefined;
 
-  const save = useMutation(
-    orpc.session.save.mutationOptions({
-      onSuccess: async () => {
-        router.back();
-        await refreshAfterSessionChange();
+  async function save() {
+    if (!sync || !item.data || !level || !levelFields.data || !childItems) return;
+    const input = toSessionSave(id, itemId, draft, visibleFieldIds);
+    const result = await sync.saveSession(input, {
+      shown: shownSessionOf(input, {
+        item: item.data,
+        children: childItems,
+        logger: { id: userId, name: userName },
+        revision,
+      }),
+      context: {
+        childItemIds: childItems.map((child) => child.id),
+        loggerId: userId,
+        level,
+        fields: levelFields.data,
+        attributes: item.data.attributes,
       },
-    }),
-  );
-  const remove = useMutation(
-    orpc.session.delete.mutationOptions({
-      onSuccess: async () => {
-        router.back();
-        queryClient.removeQueries({ queryKey: orpc.session.get.key({ input: { id } }) });
-        await refreshAfterSessionChange();
-      },
-    }),
-  );
+    });
+    if (result.success) router.back();
+    else setIssues(describeSessionIssues(result.issues, levelFields.data));
+  }
+
+  async function remove() {
+    if (!sync) return;
+    await sync.deleteSession(id);
+    router.back();
+  }
 
   const day = parseIsoDate(draft.occurredOn) ?? new Date();
   const time = parseSessionTime(draft.occurredAt, day);
@@ -257,10 +293,10 @@ export function SessionEditor({
               </>
             )}
           </>
-        ) : (item.error && !item.data) || (collection.error && !collection.data) ? (
+        ) : (item.error && !item.data) || (collection.error && !collection.data) || (levelFields.error && !levelFields.data) ? (
           <ErrorText>Couldn't load the Session form.</ErrorText>
         ) : (
-          <Loading offline={isUnavailableOffline(item, collection)} />
+          <Loading offline={isUnavailableOffline(item, collection, levelFields)} />
         )}
       </Section>
       <Section title="Notes">
@@ -273,12 +309,15 @@ export function SessionEditor({
         />
       </Section>
       <View style={{ gap: spacing.sm }}>
-        <ErrorText>{save.error ? errorMessage(save.error, { fallback: "Couldn't save the Session." }) : null}</ErrorText>
+        {issues.map((issue) => (
+          <ErrorText key={issue}>{issue}</ErrorText>
+        ))}
         <Button
-          title={save.isPending ? "Saving…" : isNew ? "Log Session" : "Save Session"}
-          // Saving needs the form, to know which values are hidden for this Item.
-          disabled={save.isPending || !form}
-          onPress={() => save.mutate(toSessionSave(id, itemId, draft, visibleFieldIds))}
+          title={isNew ? "Log Session" : "Save Session"}
+          // Saving needs the form and fields, to check the Session and know
+          // which values are hidden for this Item.
+          disabled={!ready}
+          onPress={() => void save()}
         />
       </View>
       {isNew ? null : (
@@ -286,14 +325,11 @@ export function SessionEditor({
           title="Delete this Session"
           open={confirming}
           onOpen={() => setConfirming(true)}
-          onCancel={() => {
-            setConfirming(false);
-            remove.reset();
-          }}
+          onCancel={() => setConfirming(false)}
           description="It goes from this Item's history and from the history of anything used in it."
-          deleting={remove.isPending}
-          error={remove.error ? errorMessage(remove.error, { fallback: "Couldn't delete it." }) : null}
-          onConfirm={() => remove.mutate({ id })}
+          deleting={false}
+          error={null}
+          onConfirm={() => void remove()}
         />
       )}
     </>

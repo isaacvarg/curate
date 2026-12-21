@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   describeSessionCount,
+  describeSessionIssues,
   loggerParticipant,
   newSessionDraft,
   parseSessionTime,
   sessionDraftOf,
   setParticipantValue,
+  shownSessionOf,
   toSessionSave,
 } from "./session";
 
@@ -123,3 +125,64 @@ describe("describeSessionCount", () => {
     expect(describeSessionCount(count)).toBe(text);
   });
 });
+
+describe("shownSessionOf", () => {
+  it("is the Session as it will read once saved, for showing while the save waits", () => {
+    const save = {
+      id: "s1",
+      itemId: "wingspan",
+      occurredOn: "2026-12-19",
+      occurredAt: null,
+      notes: " Cabin ",
+      usedItemIds: ["oceania", "europe"],
+      participants: [
+        { id: me.participantId, person: { type: "user" as const, userId: "me" }, verdict: 8, fields: { fun: 4 }, notes: "" },
+      ],
+    };
+
+    const shown = shownSessionOf(save, {
+      item: { id: "wingspan", name: "Wingspan" },
+      // In the Item's child order, which the used Items follow.
+      children: [
+        { id: "europe", name: "European Expansion" },
+        { id: "oceania", name: "Oceania Expansion" },
+      ],
+      logger: { id: "me", name: "Isaac" },
+      revision: 3,
+    });
+
+    expect(shown).toEqual({
+      id: "s1",
+      item: { id: "wingspan", name: "Wingspan" },
+      occurredOn: "2026-12-19",
+      occurredAt: null,
+      notes: "Cabin",
+      usedItems: [
+        { id: "europe", name: "European Expansion" },
+        { id: "oceania", name: "Oceania Expansion" },
+      ],
+      participants: [
+        { id: me.participantId, person: { type: "user", id: "me", name: "Isaac" }, verdict: 8, fields: { fun: 4 }, notes: "" },
+      ],
+      revision: 3,
+    });
+  });
+});
+
+describe("describeSessionIssues", () => {
+  it("says what to fix, naming the field, once per problem", () => {
+    const fields = [{ id: "fun", name: "Fun" }];
+    expect(
+      describeSessionIssues(
+        [
+          { kind: "invalidValue", participantId: "p1", fieldId: "fun", message: "Must be at most 5" },
+          { kind: "participantRepeated", participantId: "p2" },
+          { kind: "participantRepeated", participantId: "p3" },
+          { kind: "usedItemNotChild", itemId: "catan" },
+        ],
+        fields,
+      ),
+    ).toEqual(["Fun: Must be at most 5", "Someone is listed twice.", "Something marked as used isn't part of this Item."]);
+  });
+});
+
