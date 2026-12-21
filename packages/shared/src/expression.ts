@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Field, FieldValue } from "./field";
+import type { AttributeField, Field, FieldValue, RatingField } from "./field";
 import { validateFieldValue } from "./field";
 import type { RatingValue } from "./rating-scale";
 import type { Verdict } from "./verdict";
@@ -107,26 +107,35 @@ export type ItemValues = {
 // the same shape.
 const VERDICT_FIELD_ID = "verdict";
 
-function verdictField(verdict: Verdict): Field {
-  return { id: VERDICT_FIELD_ID, kind: "rating", name: verdict.name, position: 0, scale: verdict.scale };
+function verdictField(verdict: Verdict): RatingField {
+  return { id: VERDICT_FIELD_ID, kind: "rating", name: verdict.name, position: 0, form: "overall", scale: verdict.scale };
+}
+
+// What an expression can read: Attributes and Ratings. A reference finds a
+// field only of its own kind, so an Observation, even one on a scale, is never
+// read as an opinion.
+type ReadableField = AttributeField | RatingField;
+
+function findReadable(level: ExpressionLevel, ref: Exclude<Reference, { type: "verdict" }>): ReadableField | undefined {
+  return level.fields.find((f): f is ReadableField => f.id === ref.fieldId && f.kind === ref.type);
 }
 
 function isAbsent(value: FieldValue | undefined): value is undefined {
   return value === undefined || (Array.isArray(value) && value.length === 0);
 }
 
-type Resolved = { field: Field | undefined; value: FieldValue | undefined };
+type Resolved = { field: ReadableField | undefined; value: FieldValue | undefined };
 
 function resolve(ref: Reference, item: ItemValues, level: ExpressionLevel): Resolved {
   if (ref.type === "verdict") return { field: verdictField(level.verdict), value: item.verdict };
-  const field = level.fields.find((f) => f.id === ref.fieldId && f.kind === ref.type);
+  const field = findReadable(level, ref);
   const value = ref.type === "attribute" ? item.attributes[ref.fieldId] : item.ratings[ref.fieldId];
   return { field, value: field === undefined || isAbsent(value) ? undefined : value };
 }
 
 // How a value sorts against a literal: negative, zero or positive; or
 // undefined when they can't be compared.
-function order(field: Field, value: FieldValue, literal: Literal): number | undefined {
+function order(field: ReadableField, value: FieldValue, literal: Literal): number | undefined {
   if (field.kind === "rating") {
     const checked = validateFieldValue(field, literal.type === "number" || literal.type === "text" ? literal.value : undefined);
     if (!checked.success) return undefined;
@@ -246,7 +255,7 @@ export type ExpressionValidation =
   | { success: true; expression: Expression }
   | { success: false; issues: ExpressionIssue[] };
 
-function subjectKind(field: Field): ValueKind {
+function subjectKind(field: ReadableField): ValueKind {
   if (field.kind === "rating") return field.scale.kind === "labels" ? "text" : "number";
   switch (field.config.type) {
     case "text":
@@ -265,18 +274,18 @@ function subjectKind(field: Field): ValueKind {
 const ORDERED_KINDS: readonly ValueKind[] = ["number", "date"];
 
 // Ratings are ordered on every scale, labels included (worst first).
-function operatorFits(op: CompareOperator, field: Field, subject: ValueKind): boolean {
+function operatorFits(op: CompareOperator, field: ReadableField, subject: ValueKind): boolean {
   if (subject === "options") return false;
   return op === "=" || op === "!=" || field.kind === "rating" || ORDERED_KINDS.includes(subject);
 }
 
-function optionIdsOf(field: Field): string[] {
+function optionIdsOf(field: ReadableField): string[] {
   return field.kind === "attribute" && (field.config.type === "singleChoice" || field.config.type === "multipleChoice")
     ? field.config.options.map((o) => o.id)
     : [];
 }
 
-function checkLiteral(field: Field, literal: Literal, path: (string | number)[]): ExpressionIssue[] {
+function checkLiteral(field: ReadableField, literal: Literal, path: (string | number)[]): ExpressionIssue[] {
   switch (literal.type) {
     case "boolean":
       return [];
@@ -307,12 +316,12 @@ function checkReference(
   profile: ExpressionProfile,
   level: ExpressionLevel,
   path: (string | number)[],
-): { field: Field } | { issues: ExpressionIssue[] } {
+): { field: ReadableField } | { issues: ExpressionIssue[] } {
   if (!ALLOWED_REFERENCES[profile].includes(ref.type)) {
     return { issues: [{ path, reason: "referenceNotAllowed", referenceType: ref.type, profile }] };
   }
   if (ref.type === "verdict") return { field: verdictField(level.verdict) };
-  const field = level.fields.find((f) => f.id === ref.fieldId && f.kind === ref.type);
+  const field = findReadable(level, ref);
   if (field === undefined) return { issues: [{ path, reason: "unknownField", fieldId: ref.fieldId }] };
   return { field };
 }

@@ -43,8 +43,16 @@ const level: ExpressionLevel = {
     { id: "organic", kind: "attribute", name: "Organic", position: 3, config: { type: "yesNo" } },
     { id: "notes", kind: "attribute", name: "Notes", position: 4, config: { type: "text" } },
     { id: "released", kind: "attribute", name: "Released", position: 5, config: { type: "date" } },
-    { id: "plot", kind: "rating", name: "Plot", position: 6, scale: { kind: "numeric", min: 1, max: 5, step: 1 } },
-    { id: "feel", kind: "rating", name: "Feel", position: 7, scale: { kind: "labels", labels: ["Meh", "Good", "Great"] } },
+    { id: "plot", kind: "rating", name: "Plot", position: 6, form: "overall", scale: { kind: "numeric", min: 1, max: 5, step: 1 } },
+    { id: "feel", kind: "rating", name: "Feel", position: 7, form: "overall", scale: { kind: "labels", labels: ["Meh", "Good", "Great"] } },
+    {
+      id: "complexity",
+      kind: "observation",
+      name: "Complexity",
+      position: 8,
+      form: "session",
+      config: { type: "scale", scale: { kind: "numeric", min: 1, max: 5, step: 1 } },
+    },
   ],
   verdict: defaultVerdict,
 };
@@ -116,6 +124,12 @@ describe("comparison", () => {
     expect(run(cmp(">=", rating("plot"), num(4)), rated)).toBe(true);
     expect(run(cmp(">", rating("plot"), num(4)), rated)).toBe(false);
     expect(run(cmp("=", verdict, num(5)), rated)).toBe(true);
+  });
+
+  it("never reads an Observation scale as a Rating, even given its value", () => {
+    const observed: ItemValues = { attributes: {}, ratings: { complexity: 5 } };
+    expect(run(set(rating("complexity")), observed)).toBe(false);
+    expect(run(cmp(">=", rating("complexity"), num(1)), observed)).toBe(false);
   });
 
   it("orders label ratings by their position on the scale, worst first", () => {
@@ -308,6 +322,12 @@ describe("validation", () => {
     it("rejects an Attribute reference to a Rating field, and the reverse", () => {
       expect(reasons(wrap(cmp("=", attr("plot"), num(1))))).toEqual(["unknownField"]);
       expect(reasons(wrap(cmp("=", rating("abv"), num(1))))).toEqual(["unknownField"]);
+    });
+
+    it("rejects a Rating reference to an Observation scale, which is no opinion", () => {
+      expect(validateExpression(wrap(cmp(">=", rating("complexity"), num(3))), level, "filter")).toMatchObject({
+        issues: [{ reason: "unknownField", fieldId: "complexity" }],
+      });
     });
 
     it("rejects a reference to a deleted option", () => {

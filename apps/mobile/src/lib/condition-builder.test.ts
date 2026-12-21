@@ -24,7 +24,15 @@ const level: ExpressionLevel = {
     { id: "note", kind: "attribute", name: "Note", position: 3, config: { type: "text" } },
     { id: "signed", kind: "attribute", name: "Signed", position: 4, config: { type: "yesNo" } },
     { id: "released", kind: "attribute", name: "Released", position: 5, config: { type: "date" } },
-    { id: "plot", kind: "rating", name: "Plot", position: 6, scale: { kind: "numeric", min: 1, max: 5, step: 1 } },
+    { id: "plot", kind: "rating", name: "Plot", position: 6, form: "overall", scale: { kind: "numeric", min: 1, max: 5, step: 1 } },
+    {
+      id: "complexity",
+      kind: "observation",
+      name: "Complexity",
+      position: 7,
+      form: "session",
+      config: { type: "scale", scale: { kind: "numeric", min: 1, max: 5, step: 1 } },
+    },
   ],
 };
 
@@ -33,7 +41,7 @@ const filterSubjects = subjectsFor(level, "filter");
 const row = (patch: Partial<RowDraft>): RowDraft => ({ subject: null, operator: null, value: "", optionIds: [], ...patch });
 
 describe("subjectsFor", () => {
-  it("offers only Attributes for a condition, and Rating fields and the Verdict for a filter", () => {
+  it("offers only Attributes for a condition, and Rating fields and the Verdict for a filter, never an Observation", () => {
     expect(conditionSubjects.map((s) => s.name)).toEqual(["Genre", "Tags", "ABV", "Note", "Signed", "Released"]);
     expect(filterSubjects.map((s) => s.name)).toEqual(["Genre", "Tags", "ABV", "Note", "Signed", "Released", "Plot", "Overall"]);
   });

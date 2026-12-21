@@ -1,5 +1,5 @@
 import { isDefinedError } from "@orpc/client";
-import type { OverallRating, RatingField, RatingValue, Verdict } from "@repo/shared";
+import { type OverallRating, type RatingValue, ratingFieldsOn, type Verdict } from "@repo/shared";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { View } from "react-native";
 import { Button, Card, ErrorText, Hint, Loading } from "@/components/ui";
@@ -31,8 +31,8 @@ export function OverallRatingControl({
   const clear = useMutation(orpc.rating.clearOverall.mutationOptions({ onSuccess }));
   const busy = set.isPending || clear.isPending;
 
-  const ratingFields = (fields.data ?? []).filter(
-    (field): field is RatingField => field.kind === "rating" && (visibleIds === undefined || visibleIds.has(field.id)),
+  const ratingFields = ratingFieldsOn(fields.data ?? [], "overall").filter(
+    (field) => visibleIds === undefined || visibleIds.has(field.id),
   );
   const setVerdict = (value: RatingValue) => set.mutate({ itemId, verdict: value });
   const setField = (fieldId: string, value: RatingValue | null) =>

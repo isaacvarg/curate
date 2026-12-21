@@ -127,10 +127,19 @@ describe("visibleFields", () => {
   it("shows a Rating field whose condition holds", () => {
     const fields: Field[] = [
       attr("part", { type: "yesNo" }),
-      { id: "r", kind: "rating", name: "R", position: 1, scale: { kind: "numeric", min: 1, max: 5, step: 1 }, condition: when("part", "yes") },
+      { id: "r", kind: "rating", name: "R", position: 1, form: "overall", scale: { kind: "numeric", min: 1, max: 5, step: 1 }, condition: when("part", "yes") },
     ];
     expect(ids(visibleFields({ fields, verdict }, { attributes: { part: true }, ratings: {} }))).toEqual(["part", "r"]);
     expect(ids(visibleFields({ fields, verdict }, { attributes: {}, ratings: {} }))).toEqual(["part"]);
+  });
+
+  it("shows or hides an Observation by its condition on the Item's Attributes", () => {
+    const fields: Field[] = [
+      attr("part", { type: "yesNo" }),
+      { id: "o", kind: "observation", name: "Nose", position: 1, form: "session", config: { type: "text" }, condition: when("part", "yes") },
+    ];
+    expect(ids(visibleFields({ fields, verdict }, { attributes: { part: true }, ratings: {} }))).toEqual(["part", "o"]);
+    expect(ids(visibleFields({ fields, verdict }, { attributes: { part: false }, ratings: {} }))).toEqual(["part"]);
   });
 
   it("hides fields caught in a loop rather than failing", () => {
@@ -212,7 +221,7 @@ describe("visibleValues", () => {
   const fields: Field[] = [
     attr("part", { type: "yesNo" }, undefined, 0),
     attr("series", { type: "text" }, when("part", "yes"), 1),
-    { id: "plot", kind: "rating", name: "Plot", position: 2, scale: { kind: "numeric", min: 1, max: 5, step: 1 }, condition: when("part", "yes") },
+    { id: "plot", kind: "rating", name: "Plot", position: 2, form: "overall", scale: { kind: "numeric", min: 1, max: 5, step: 1 }, condition: when("part", "yes") },
   ];
 
   it("leaves out the values of hidden fields and keeps the rest", () => {

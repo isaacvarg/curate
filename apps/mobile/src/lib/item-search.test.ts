@@ -6,7 +6,7 @@ const fields: Field[] = [
   { id: "abv", kind: "attribute", name: "ABV", position: 0, config: { type: "number", unit: "%" } },
   { id: "brewery", kind: "attribute", name: "Brewery", position: 1, config: { type: "text" } },
   { id: "brewed", kind: "attribute", name: "Brewed", position: 2, config: { type: "date" } },
-  { id: "aroma", kind: "rating", name: "Aroma", position: 3, scale: { kind: "numeric", min: 1, max: 5, step: 1 } },
+  { id: "aroma", kind: "rating", name: "Aroma", position: 3, form: "overall", scale: { kind: "numeric", min: 1, max: 5, step: 1 } },
 ];
 
 describe("sortChoices", () => {

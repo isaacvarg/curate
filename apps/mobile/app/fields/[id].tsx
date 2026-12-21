@@ -41,8 +41,11 @@ export default function EditField() {
       {/* Keyed by the saved field, so the editor starts again from what was saved. */}
       {field.kind === "rating" ? (
         <RatingFieldEditor key={JSON.stringify(field)} levelId={levelId} field={field} />
-      ) : (
+      ) : field.kind === "attribute" ? (
         <FieldEditor key={JSON.stringify(field)} levelId={levelId} field={field} />
+      ) : (
+        // Observations get their editor with the Session form's settings.
+        <ErrorText>Observation fields can't be edited here yet.</ErrorText>
       )}
     </Screen>
   );
