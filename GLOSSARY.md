@@ -60,6 +60,10 @@ _Avoid_: Headline, bottom line, grade, overall score
 The Verdict that Overall Ratings of a Level's Items are given in: its name and its scale, set per Level. Session ratings will have a Verdict of their own beside it.
 _Avoid_: Level Verdict, default Verdict
 
+**Item value**:
+The one number that represents an Item for a User in lists, sorting and filters, taken from the source its Collection chooses: the Overall Verdict (falling back to the Session average by default), the Session average, the latest Session, the Participant average, or the average of child Items. It is averaged on 0–1 and shown on the Level's Overall Verdict scale.
+_Avoid_: Score, rating, representative number
+
 **Session**:
 A logged occurrence of experiencing one Item (a play, a tasting, a read), optionally with child Items used alongside it, such as an expansion. It may carry notes, media, Participants and their Ratings, Observations and Scores.
 _Avoid_: Log, play, check-in, journal entry

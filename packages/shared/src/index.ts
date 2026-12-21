@@ -26,6 +26,7 @@ export {
   type BreadcrumbEntry,
   type Item,
   type ItemDeletePreview,
+  type ItemListEntry,
   type ItemSearchEntry,
   type ItemSearchResult,
   type ItemSearchSort,
@@ -96,6 +97,16 @@ export {
   toUnitInterval,
 } from "./rating-scale";
 export { defaultVerdict, type Verdict } from "./verdict";
+export {
+  defaultItemValueSource,
+  type ItemValue,
+  type ItemValueInput,
+  itemValue,
+  itemValueSchema,
+  type ItemValueSession,
+  type ItemValueSource,
+  itemValueSourceSchema,
+} from "./item-value";
 export {
   type SessionForm,
   sessionFormFields,

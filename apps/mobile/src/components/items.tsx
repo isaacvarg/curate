@@ -1,14 +1,14 @@
-import type { BreadcrumbEntry, RatingScale } from "@repo/shared";
+import type { BreadcrumbEntry, ItemValue, ItemValueSource, RatingScale } from "@repo/shared";
 import { useQuery } from "@tanstack/react-query";
 import { uuid } from "expo";
 import { Link } from "expo-router";
 import { type ReactNode, useState } from "react";
 import { syncBadge, useSync, useSyncChanges } from "@/components/sync";
-import { Button, CardList, EmptyText, ErrorText, ListRow, Loading, Section, TextField } from "@/components/ui";
+import { Button, CardList, EmptyText, ErrorText, Hint, ListRow, Loading, Section, Text, TextField } from "@/components/ui";
 import { orpc } from "@/lib/api";
+import { formatItemValue, itemValueSourceChoices } from "@/lib/item-value";
 import { isUnavailableOffline } from "@/lib/query-cache";
 import { itemShown, itemsShown } from "@/lib/sync";
-import { formatVerdict } from "@/lib/verdict";
 
 // Item `id` as the server last sent it, or as created on the phone while its
 // create waits to sync (`item.sync` set): the server doesn't have it yet, so
@@ -21,8 +21,8 @@ export function useShownItem(id: string) {
 }
 
 // The Items in a Collection under one parent, or at the top Level when there's
-// no parent, in sort key order, each with the caller's Verdict on `scale` (the
-// Items' Level's Overall Verdict scale). Each row opens the Item screen. The
+// no parent, in sort key order, each with its value on `scale` (the Items'
+// Level's Overall Verdict scale). Each row opens the Item screen. The
 // list is the screen's scroll view, with the rest of the screen in `header`.
 // Items added on the phone show at once, last, with a badge until they sync.
 // `parentSynced` is false while the parent itself waits to sync: the server
@@ -60,13 +60,33 @@ export function ItemList({
         <Link href={{ pathname: "/items/[id]", params: { id: item.id } }} asChild>
           <ListRow
             title={item.name}
-            detail={item.overallRating?.verdict != null ? formatVerdict(scale, item.overallRating.verdict) : undefined}
+            detail={item.value ? formatItemValue(scale, item.value) : undefined}
             badge={syncBadge(item.sync)}
             {...position}
           />
         </Link>
       )}
     />
+  );
+}
+
+// The value that represents an Item, on its Level's Overall Verdict scale, and
+// which source the Collection takes it from.
+export function ItemValueSummary({
+  value,
+  scale,
+  source,
+}: {
+  value: ItemValue | null;
+  scale: RatingScale;
+  source: ItemValueSource;
+}) {
+  const choice = itemValueSourceChoices.find((c) => c.value === source);
+  return (
+    <Section title="Value">
+      <Text variant="ui">{value ? formatItemValue(scale, value) : "Unrated"}</Text>
+      {choice ? <Hint>{choice.label}</Hint> : null}
+    </Section>
   );
 }
 

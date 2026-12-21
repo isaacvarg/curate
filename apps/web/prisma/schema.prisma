@@ -81,15 +81,29 @@ model Verification {
 // A Collection has no owner column: who may see or change it is decided only
 // by its CollectionMember rows, so households can add members later.
 model Collection {
-  id        String             @id @default(uuid(7))
-  name      String
-  createdAt DateTime           @default(now())
-  updatedAt DateTime           @updatedAt
-  members   CollectionMember[]
-  levels    Level[]
-  items     Item[]
+  id              String             @id @default(uuid(7))
+  name            String
+  // Which value represents an Item in lists, sorting and filters.
+  itemValueSource ItemValueSource    @default(overallThenSessionAverage)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  members         CollectionMember[]
+  levels          Level[]
+  items           Item[]
 
   @@map("collection")
+}
+
+// See `itemValueSourceSchema` in @repo/shared.
+enum ItemValueSource {
+  overallThenSessionAverage
+  overall
+  sessionAverage
+  latestSession
+  participantAverage
+  childAverage
+
+  @@map("item_value_source")
 }
 
 enum CollectionMemberRole {

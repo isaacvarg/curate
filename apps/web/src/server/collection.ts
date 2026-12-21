@@ -18,6 +18,7 @@ function toCollection(row: CollectionRow): Collection {
     name: row.name,
     levels: row.levels.map(toLevel),
     members: row.members.map(({ userId, role }) => ({ userId, role })),
+    itemValueSource: row.itemValueSource,
   };
 }
 
@@ -62,6 +63,17 @@ export const collection = {
       data: { name: input.name },
       select: { id: true, name: true },
     });
+  }),
+
+  setItemValueSource: authed.collection.setItemValueSource.handler(async ({ input, context, errors }) => {
+    const found = await findMemberCollection(prisma, input.id, context.user.id);
+    if (!found) throw errors.NOT_FOUND();
+    const row = await prisma.collection.update({
+      where: { id: found.id },
+      data: { itemValueSource: input.source },
+      include: collectionInclude,
+    });
+    return toCollection(row);
   }),
 
   deletePreview: authed.collection.deletePreview.handler(async ({ input, context, errors }) => {

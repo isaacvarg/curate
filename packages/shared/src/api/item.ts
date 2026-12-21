@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { fieldSchema } from "../field";
+import { itemValueSchema } from "../item-value";
 import { clientIdSchema } from "./offline";
 import { overallRatingSchema, overallVerdictSchema } from "./rating";
 import { sessionStatsSchema } from "./session";
@@ -103,7 +104,16 @@ export const breadcrumbEntrySchema = z.object({
   levelId: z.string(),
 });
 
-export const itemSchema = itemSummarySchema.extend(sessionStatsSchema.shape).extend({
+// The value that represents the Item for the caller, by its Collection's Item
+// value source; null when unrated.
+const itemValueShape = { value: itemValueSchema.nullable() };
+
+// An Item as listed under its parent, with its value.
+export const itemListEntrySchema = itemSummarySchema.extend(itemValueShape);
+
+export type ItemListEntry = z.infer<typeof itemListEntrySchema>;
+
+export const itemSchema = itemSummarySchema.extend(sessionStatsSchema.shape).extend(itemValueShape).extend({
   // The caller's whole Overall Rating, with its Rating field values.
   overallRating: overallRatingSchema.nullable(),
   collectionId: z.string(),
@@ -121,8 +131,9 @@ export type ItemSummary = z.infer<typeof itemSummarySchema>;
 export type BreadcrumbEntry = z.infer<typeof breadcrumbEntrySchema>;
 export type Item = z.infer<typeof itemSchema>;
 
-// An Item in search results, with how often it has been experienced.
-export const itemSearchEntrySchema = itemSummarySchema.extend(sessionStatsSchema.shape);
+// An Item in search results, with its value and how often it has been
+// experienced.
+export const itemSearchEntrySchema = itemSummarySchema.extend(sessionStatsSchema.shape).extend(itemValueShape);
 
 export type ItemSearchEntry = z.infer<typeof itemSearchEntrySchema>;
 
