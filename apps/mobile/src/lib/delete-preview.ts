@@ -30,11 +30,11 @@ export function describeItemDelete({ descendantCount, overallRatingCount }: Item
 }
 
 // What the user reads before confirming the delete of an Attribute, a Rating
-// field, or one choice option. While other fields' conditions use it, it can't
+// field, an Observation, or one choice option. While other fields' conditions use it, it can't
 // be deleted: they are named instead of the counts.
 export function describeFieldDelete(
   { valueCount, dependentConditions }: FieldDeletePreview,
-  what: "attribute" | "rating" | "option",
+  what: "attribute" | "rating" | "observation" | "option",
 ): string {
   if (dependentConditions.length > 0) {
     return `Other fields' conditions use it, so it can't be deleted yet: ${dependentConditions.map((c) => c.description).join("; ")}. Change or clear those conditions first.`;
@@ -50,6 +50,9 @@ export function describeFieldDelete(
       valueCount === 0
         ? "No Overall Rating has a value for it, so nothing else is deleted."
         : `This also deletes its value in ${count(valueCount, "Overall Rating", "Overall Ratings")}, including other members' ratings. Overall Ratings left with nothing in them are removed too.`;
+  } else if (what === "observation") {
+    // Nothing stores an Observation's values yet.
+    text = "Nothing else is deleted.";
   } else {
     text =
       valueCount === 0

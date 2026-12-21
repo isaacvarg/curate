@@ -226,8 +226,17 @@ model OverallRatingValue {
 enum FieldKind {
   attribute
   rating
+  observation
 
   @@map("field_kind")
+}
+
+// Which form a Rating field or an Observation is asked on.
+enum FieldForm {
+  overall
+  session
+
+  @@map("field_form")
 }
 
 // A configurable field at a Level (FR-2.x). Positions run contiguously from 0
@@ -235,12 +244,16 @@ enum FieldKind {
 // attribute, parsed with its schema when read; the type is part of that
 // config, and is locked once any Item has a value (see field.updateConfig).
 // For a rating, `config` is its RatingScale, locked once any User has a value
-// (see field.updateScale).
+// (see field.updateScale). For an observation, `config` is an
+// ObservationConfig from @repo/shared.
+// `form` is null exactly for an attribute, and session for an observation
+// (hand-written CHECK field_form_check).
 model Field {
   id              String               @id @default(uuid(7))
   levelId         String
   level           Level                @relation(fields: [levelId], references: [id], onDelete: Cascade)
   kind            FieldKind
+  form            FieldForm?
   name            String
   position        Int
   config          Json

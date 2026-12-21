@@ -55,6 +55,10 @@ describe("describeFieldDelete", () => {
     );
   });
 
+  it("says nothing else goes with an Observation", () => {
+    expect(describeFieldDelete({ valueCount: 0, ...none }, "observation")).toBe("Nothing else is deleted.");
+  });
+
   it("counts the Overall Ratings with a value for a Rating field, including other members'", () => {
     expect(describeFieldDelete({ valueCount: 2, ...none }, "rating")).toBe(
       "This also deletes its value in 2 Overall Ratings, including other members' ratings. Overall Ratings left with nothing in them are removed too.",

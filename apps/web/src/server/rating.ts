@@ -102,8 +102,8 @@ export const rating = {
       if (fieldIds.length > 0) {
         // Held until commit, so field.updateScale can't change a scale between
         // the validation below and the write (nor count values without these).
-        const rows = await tx.$queryRaw<{ id: string; kind: string; levelId: string; config: unknown }[]>`
-          select id, kind, "levelId", config from field
+        const rows = await tx.$queryRaw<{ id: string; kind: string; form: string | null; levelId: string; config: unknown }[]>`
+          select id, kind, form, "levelId", config from field
           where id in (${Prisma.join(fieldIds)}) for share`;
         const byId = new Map(rows.map((row) => [row.id, row]));
         const visible = new Set(
@@ -113,10 +113,13 @@ export const rating = {
           }).map((f) => f.id),
         );
         for (const [fieldId, value] of Object.entries(input.fields ?? {})) {
-          // Only Rating fields at the Item's own Level; anything else,
-          // including other Collections' Fields, reads as unknown.
+          // Only the overall form's Rating fields at the Item's own Level;
+          // anything else, including session Rating fields, Observations and
+          // other Collections' Fields, reads as unknown.
           const row = byId.get(fieldId);
-          if (!row || row.kind !== "rating" || row.levelId !== item.levelId) throw errors.INVALID_FIELD();
+          if (!row || row.kind !== "rating" || row.form !== "overall" || row.levelId !== item.levelId) {
+            throw errors.INVALID_FIELD();
+          }
           if (value === null) {
             toClear.push(fieldId);
             continue;

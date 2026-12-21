@@ -78,7 +78,8 @@ function ratingSubject(ref: Reference, name: string, scale: { kind: "numeric" } 
 }
 
 // What the builder can compare, for a condition (Attributes only) or a filter
-// (also Rating fields and the Verdict), in the Level's field order.
+// (also Rating fields and the Verdict), in the Level's field order. An
+// Observation is never one: expressions don't read what was perceived.
 export function subjectsFor(level: ExpressionLevel, profile: ExpressionProfile): Subject[] {
   const subjects: Subject[] = [];
   for (const field of level.fields) {
@@ -86,6 +87,7 @@ export function subjectsFor(level: ExpressionLevel, profile: ExpressionProfile):
       if (profile === "filter") subjects.push(ratingSubject({ type: "rating", fieldId: field.id }, field.name, field.scale));
       continue;
     }
+    if (field.kind === "observation") continue;
     const ref: Reference = { type: "attribute", fieldId: field.id };
     const config = field.config;
     subjects.push({

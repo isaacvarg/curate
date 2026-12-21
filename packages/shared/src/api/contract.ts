@@ -192,9 +192,10 @@ export const contract = {
       .output(levelSchema),
   },
   field: {
-    // Adds an Attribute (with its type `config`) or a Rating field (with its
-    // `scale`) after the Level's last Field. Option ids are minted by the
-    // server.
+    // Adds an Attribute (with its type `config`), a Rating field (with its
+    // `scale` and `form`, overall by default) or an Observation (`kind`
+    // "observation", with its `config`, on the session form) after the Level's
+    // last Field. Option ids are minted by the server.
     create: authed.errors({ ...levelNotFound, ...invalidOptions }).input(fieldCreateInputSchema).output(fieldSchema),
     rename: authed.errors(fieldNotFound).input(fieldRenameInputSchema).output(fieldSchema),
     // `ids` must list every Field at the Level exactly once.
@@ -205,10 +206,11 @@ export const contract = {
       })
       .input(fieldReorderInputSchema)
       .output(fieldSchema.array()),
-    // Replaces an Attribute's type configuration. Changing the type is refused once any
-    // Item has a value; within a type, the new unit, bounds and options must
-    // still allow every stored value, and options values use can't be dropped
-    // here.
+    // Replaces an Attribute's or an Observation's type configuration (an
+    // Attribute's for an Attribute, an Observation's for an Observation, else
+    // WRONG_KIND). Changing an Attribute's type is refused once any Item has a
+    // value; within a type, the new unit, bounds and options must still allow
+    // every stored value, and options values use can't be dropped here.
     updateConfig: authed
       .errors({
         ...fieldNotFound,

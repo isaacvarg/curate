@@ -5,6 +5,12 @@ import { ratingScaleSchema, ratingValueSchema, type RatingValue } from "./rating
 // configuration. Attributes describe the Item; Rating fields are opinions on a
 // bounded Rating Scale. Phone and server validate through these same schemas.
 
+// Which form an opinion or perception field is asked on: the Overall Rating
+// or the Session form. Attributes have none: they belong to the Item.
+export const fieldFormSchema = z.enum(["overall", "session"]);
+
+export type FieldForm = z.infer<typeof fieldFormSchema>;
+
 export const fieldNameSchema = z
   .string()
   .trim()
@@ -64,6 +70,19 @@ export const attributeConfigSchema = z.discriminatedUnion("type", [
 
 export type AttributeConfig = z.infer<typeof attributeConfigSchema>;
 
+// What an Observation records: free text, one or several listed options (with
+// ids that never change, as for Attributes), or a point on a bounded scale of
+// the same kind as a Rating's. A scale here records a perception ("complexity
+// 3/5"), not an opinion, so it is never averaged with the Ratings.
+export const observationConfigSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("text") }),
+  z.object({ type: z.literal("singleChoice"), options: optionsSchema }),
+  z.object({ type: z.literal("multipleChoice"), options: optionsSchema }),
+  z.object({ type: z.literal("scale"), scale: ratingScaleSchema }),
+]);
+
+export type ObservationConfig = z.infer<typeof observationConfigSchema>;
+
 const fieldBase = {
   id: z.string().min(1),
   name: fieldNameSchema,
@@ -79,25 +98,39 @@ const fieldBase = {
 export const attributeFieldSchema = z.object({
   ...fieldBase,
   kind: z.literal("attribute"),
+  form: z.never({ message: "Attributes have no form." }).optional(),
   config: attributeConfigSchema,
 });
 
+// Rating fields from before forms existed are on the overall form.
 export const ratingFieldSchema = z.object({
   ...fieldBase,
   kind: z.literal("rating"),
+  form: fieldFormSchema.default("overall"),
   scale: ratingScaleSchema,
 });
 
-export const fieldSchema = z.discriminatedUnion("kind", [attributeFieldSchema, ratingFieldSchema]);
+// Observations are asked per Participant in a Session, never in the Overall
+// Rating.
+export const observationFieldSchema = z.object({
+  ...fieldBase,
+  kind: z.literal("observation"),
+  form: z.literal("session", { message: "Observations are only on the session form." }).default("session"),
+  config: observationConfigSchema,
+});
+
+export const fieldSchema = z.discriminatedUnion("kind", [attributeFieldSchema, ratingFieldSchema, observationFieldSchema]);
 
 export type AttributeField = z.infer<typeof attributeFieldSchema>;
 export type RatingField = z.infer<typeof ratingFieldSchema>;
+export type ObservationField = z.infer<typeof observationFieldSchema>;
 export type Field = z.infer<typeof fieldSchema>;
 export type FieldKind = Field["kind"];
 
 // A value is a string for text, a number, a date ("YYYY-MM-DD") or one option
 // id; a boolean for yes/no; and an array of option ids, without duplicates,
-// for multiple choice. Rating fields take a value on their scale.
+// for multiple choice. Rating fields, and Observations on a scale, take a
+// value on their scale.
 export type FieldValue = RatingValue | boolean | string[];
 
 export type FieldValueResult = { success: true; value: FieldValue } | { success: false; message: string };
@@ -120,8 +153,11 @@ function numberValueSchema(config: Extract<AttributeConfig, { type: "number" }>)
   return schema;
 }
 
-function attributeValueSchema(config: AttributeConfig): z.ZodType<FieldValue> {
+// Attributes and Observations share their text and choice types.
+function configValueSchema(config: AttributeConfig | ObservationConfig): z.ZodType<FieldValue> {
   switch (config.type) {
+    case "scale":
+      return ratingValueSchema(config.scale);
     case "text":
       return z.string({ message: "Enter text." }).trim().min(1, { message: "Enter text." });
     case "number":
@@ -151,7 +187,7 @@ function attributeValueSchema(config: AttributeConfig): z.ZodType<FieldValue> {
 }
 
 export function fieldValueSchema(field: Field): z.ZodType<FieldValue> {
-  return field.kind === "rating" ? ratingValueSchema(field.scale) : attributeValueSchema(field.config);
+  return field.kind === "rating" ? ratingValueSchema(field.scale) : configValueSchema(field.config);
 }
 
 // Checks a value against a Field. On success the value is the normalised one
@@ -160,4 +196,11 @@ export function validateFieldValue(field: Field, value: unknown): FieldValueResu
   const result = fieldValueSchema(field).safeParse(value);
   if (result.success) return { success: true, value: result.data };
   return { success: false, message: result.error.issues[0]?.message ?? "Invalid value." };
+}
+
+// The Rating fields asked on a form, in the order given: the opinions that
+// form's Verdict sits beside, and the only fields whose values are compared or
+// averaged as opinion. An Observation is never one, even on a scale.
+export function ratingFieldsOn(fields: readonly Field[], form: FieldForm): RatingField[] {
+  return fields.filter((f): f is RatingField => f.kind === "rating" && f.form === form);
 }

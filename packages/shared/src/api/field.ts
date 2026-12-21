@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { fieldNameSchema, fieldSchema, numberConfigSchema } from "../field";
+import { fieldFormSchema, fieldNameSchema, fieldSchema, numberConfigSchema } from "../field";
 import { ratingScaleSchema } from "../rating-scale";
 
 // An option as the caller sends it: a new one has no id yet and the server
@@ -37,11 +37,43 @@ export const attributeConfigInputSchema = z.discriminatedUnion("type", [
 
 export type AttributeConfigInput = z.infer<typeof attributeConfigInputSchema>;
 
-// An Attribute is created with its type configuration, a Rating field with its
-// Rating Scale.
+// An Observation's configuration as sent, with option ids filled in by the
+// server as for Attributes; checked again against `observationConfigSchema`.
+export const observationConfigInputSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("text") }),
+  z.object({ type: z.literal("singleChoice"), options: optionsInputSchema }),
+  z.object({ type: z.literal("multipleChoice"), options: optionsInputSchema }),
+  z.object({ type: z.literal("scale"), scale: ratingScaleSchema }),
+]);
+
+export type ObservationConfigInput = z.infer<typeof observationConfigInputSchema>;
+
+// An Attribute is created with its type configuration and no form; a Rating
+// field with its Rating Scale, on the overall form unless `form` says session;
+// an Observation, named by `kind`, with its configuration, on the session
+// form only.
 export const fieldCreateInputSchema = z.union([
-  z.object({ levelId: z.string(), name: fieldNameSchema, config: attributeConfigInputSchema }),
-  z.object({ levelId: z.string(), name: fieldNameSchema, scale: ratingScaleSchema }),
+  z.object({
+    levelId: z.string(),
+    name: fieldNameSchema,
+    kind: z.literal("observation"),
+    form: z.literal("session", { message: "Observations are only on the session form." }).optional(),
+    config: observationConfigInputSchema,
+  }),
+  z.object({
+    levelId: z.string(),
+    name: fieldNameSchema,
+    kind: z.literal("attribute").optional(),
+    form: z.never({ message: "Attributes have no form." }).optional(),
+    config: attributeConfigInputSchema,
+  }),
+  z.object({
+    levelId: z.string(),
+    name: fieldNameSchema,
+    kind: z.literal("rating").optional(),
+    form: fieldFormSchema.optional(),
+    scale: ratingScaleSchema,
+  }),
 ]);
 
 export type FieldCreateInput = z.infer<typeof fieldCreateInputSchema>;
@@ -54,7 +86,12 @@ export const fieldReorderInputSchema = z.object({
   ids: z.array(z.string()),
 });
 
-export const fieldUpdateConfigInputSchema = z.object({ id: z.string(), config: attributeConfigInputSchema });
+// An Attribute's type configuration, or an Observation's; the Field's kind
+// decides which it must be.
+export const fieldUpdateConfigInputSchema = z.object({
+  id: z.string(),
+  config: z.union([attributeConfigInputSchema, observationConfigInputSchema]),
+});
 
 export const fieldUpdateScaleInputSchema = z.object({ id: z.string(), scale: ratingScaleSchema });
 
