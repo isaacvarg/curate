@@ -14,6 +14,7 @@ import {
   type Item,
   type ItemCreateInput,
   itemCreateInputSchema,
+  type ItemListEntry,
   type ItemSummary,
   type Session,
   type SessionContext,
@@ -62,7 +63,7 @@ export type ShownSession = Session & { sync?: EntryStatus };
 
 // An Item in a list as shown: the server's, or one created on the phone that
 // the server doesn't have yet (`sync` says how it's going).
-export type ShownItemSummary = ItemSummary & { sync?: EntryStatus };
+export type ShownItemSummary = ItemListEntry & { sync?: EntryStatus };
 
 // An Item as shown: the server's, or one created on the phone that the
 // server doesn't have yet. That one has no Attributes, so its `fields` are
@@ -124,10 +125,11 @@ export async function openSync({
   }
 
   // Puts the Item the server made into the list it was added to, where the
-  // phone showed it, then refetches the lists and counts it changes.
+  // phone showed it (unrated, so with no value until the refetch), then
+  // refetches the lists and counts it changes.
   async function itemAcknowledged(create: ItemCreateInput, item: ItemSummary) {
     const listKey = orpc.item.list.queryKey({ input: { collectionId: create.collectionId, parentId: create.parentId } });
-    queryClient.setQueryData<ItemSummary[]>(listKey, (list) => list && withItem(list, item));
+    queryClient.setQueryData<ItemListEntry[]>(listKey, (list) => list && withItem(list, { ...item, value: null }));
     await queryClient.invalidateQueries({ queryKey: orpc.item.key() });
   }
 
@@ -332,7 +334,7 @@ export function sessionShown(
 
 // `list` with `item` in it: in its place if it's there, else last (Items
 // list in creation order unless sorted otherwise).
-function withItem<T extends ItemSummary>(list: readonly T[], item: T): T[] {
+function withItem<T extends ItemListEntry>(list: readonly T[], item: T): T[] {
   return list.some((i) => i.id === item.id) ? list.map((i) => (i.id === item.id ? item : i)) : [...list, item];
 }
 
@@ -342,7 +344,7 @@ function withItem<T extends ItemSummary>(list: readonly T[], item: T): T[] {
 export function itemsShown(
   collectionId: string,
   parentId: string | undefined,
-  list: readonly ItemSummary[],
+  list: readonly ItemListEntry[],
   changes: readonly Change[],
 ): ShownItemSummary[] {
   let shown: ShownItemSummary[] = [...list];
@@ -375,9 +377,17 @@ export function itemShown(id: string, item: Item | undefined, changes: readonly 
   };
 }
 
-// How a new Item shows in lists before the server has it: unrated.
-function summaryOf(create: ItemCreation["create"]): ItemSummary {
-  return { id: create.id, name: create.name, levelId: create.levelId, parentId: create.parentId ?? null, overallRating: null };
+// How a new Item shows in lists before the server has it: unrated, so with
+// no value.
+function summaryOf(create: ItemCreation["create"]): ItemListEntry {
+  return {
+    id: create.id,
+    name: create.name,
+    levelId: create.levelId,
+    parentId: create.parentId ?? null,
+    overallRating: null,
+    value: null,
+  };
 }
 
 // The User's Guests as the server last sent them, with those made on the

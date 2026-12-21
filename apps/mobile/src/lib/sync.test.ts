@@ -432,7 +432,8 @@ describe("Items and Guests created on the phone", () => {
     const result = await sync.createItem(beerInput(ids.stout, "Basement Stout"), { breadcrumb: [cellar] });
 
     expect(result).toEqual({ success: true });
-    const stout = { id: ids.stout, name: "Basement Stout", levelId: "beer", parentId: cellar.id, overallRating: null };
+    // A new Item is unrated, so it has no value yet.
+    const stout = { id: ids.stout, name: "Basement Stout", levelId: "beer", parentId: cellar.id, overallRating: null, value: null };
     expect(itemsShown("beers", cellar.id, queryClient.getQueryData(listKey) ?? [], sync.changes())).toEqual([
       { ...stout, sync: "pending" },
     ]);
@@ -494,6 +495,7 @@ describe("Items and Guests created on the phone", () => {
       parentId: cellar.id,
       breadcrumb: [cellar],
       overallRating: null,
+      value: null,
       sessionCount: 0,
       lastSessionOn: null,
       childCount: 0,
