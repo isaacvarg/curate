@@ -24,6 +24,7 @@ export {
   type BreadcrumbEntry,
   type Item,
   type ItemDeletePreview,
+  type ItemSearchEntry,
   type ItemSearchResult,
   type ItemSearchSort,
   type ItemSummary,
@@ -74,6 +75,19 @@ export {
   toUnitInterval,
 } from "./rating-scale";
 export { defaultVerdict, type Verdict } from "./verdict";
+export {
+  type Session,
+  type SessionSaveInput,
+  type SessionStats,
+  sessionDateSchema,
+  sessionTimeSchema,
+} from "./api/session";
+export {
+  type SessionContext,
+  type SessionIssue,
+  type SessionValidation,
+  validateSession,
+} from "./session";
 export {
   type ConditionLoop,
   type ConditionReference,

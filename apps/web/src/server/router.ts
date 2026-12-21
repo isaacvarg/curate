@@ -5,6 +5,7 @@ import { item } from "./item";
 import { level } from "./level";
 import { authed, os } from "./orpc";
 import { rating } from "./rating";
+import { session } from "./session";
 
 export const router = os.router({
   user: {
@@ -20,4 +21,5 @@ export const router = os.router({
   field,
   item,
   rating,
+  session,
 });

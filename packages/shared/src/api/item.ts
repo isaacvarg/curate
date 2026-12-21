@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { fieldSchema } from "../field";
 import { overallRatingSchema, overallVerdictSchema } from "./rating";
+import { sessionStatsSchema } from "./session";
 
 // The shape of any Attribute value; whether it fits its Field is checked with
 // the Field's own rules once the Field is known.
@@ -96,7 +97,7 @@ export const breadcrumbEntrySchema = z.object({
   levelId: z.string(),
 });
 
-export const itemSchema = itemSummarySchema.extend({
+export const itemSchema = itemSummarySchema.extend(sessionStatsSchema.shape).extend({
   // The caller's whole Overall Rating, with its Rating field values.
   overallRating: overallRatingSchema.nullable(),
   collectionId: z.string(),
@@ -114,9 +115,14 @@ export type ItemSummary = z.infer<typeof itemSummarySchema>;
 export type BreadcrumbEntry = z.infer<typeof breadcrumbEntrySchema>;
 export type Item = z.infer<typeof itemSchema>;
 
+// An Item in search results, with how often it has been experienced.
+export const itemSearchEntrySchema = itemSummarySchema.extend(sessionStatsSchema.shape);
+
+export type ItemSearchEntry = z.infer<typeof itemSearchEntrySchema>;
+
 // One page of matches, with how many Items matched in all.
 export const itemSearchResultSchema = z.object({
-  items: itemSummarySchema.array(),
+  items: itemSearchEntrySchema.array(),
   total: z.number().int(),
 });
 
