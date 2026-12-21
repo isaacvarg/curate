@@ -48,7 +48,13 @@ import {
   levelUpdateSessionVerdictInputSchema,
   levelUpdateVerdictInputSchema,
 } from "./level";
-import { guestSchema, guestUpsertInputSchema } from "./guest";
+import {
+  guestIdInputSchema,
+  guestMergeInputSchema,
+  guestRenameInputSchema,
+  guestSchema,
+  guestUpsertInputSchema,
+} from "./guest";
 import { idConflict } from "./offline";
 import { overallRatingSchema, ratingClearOverallInputSchema, ratingSetOverallInputSchema } from "./rating";
 import {
@@ -152,6 +158,18 @@ const fieldInUse = {
 } as const;
 
 // A Session the caller can't see reads the same as a missing one.
+// Another of the caller's Guests has this name, ignoring case
+// (`guestNameKey`). The data names it, so the phone can pick it instead.
+const guestNameTaken = {
+  GUEST_NAME_TAKEN: {
+    message: "You already have a Guest with that name.",
+    data: z.object({ guestId: z.string() }),
+  },
+} as const;
+
+// Another User's Guest reads the same as a missing one, so ids reveal nothing.
+const guestNotFound = { NOT_FOUND: { message: "Guest not found." } } as const;
+
 const sessionNotFound = { NOT_FOUND: { message: "Session not found." } } as const;
 
 export const userSchema = z.object({
@@ -411,17 +429,38 @@ export const contract = {
     // when it's already theirs. Replaying an upsert changes nothing. The id of
     // another User's Guest fails with ID_CONFLICT, revealing nothing about it.
     upsert: authed
-      .errors({
-        // Another of the caller's Guests has this name, ignoring case
-        // (`guestNameKey`). The data names it, so the phone can pick it instead.
-        GUEST_NAME_TAKEN: {
-          message: "You already have a Guest with that name.",
-          data: z.object({ guestId: z.string() }),
-        },
-        ...idConflict,
-      })
+      .errors({ ...guestNameTaken, ...idConflict })
       .input(guestUpsertInputSchema)
       .output(guestSchema),
+    // Renames one of the caller's Guests. Their Sessions show the new name.
+    rename: authed.errors({ ...guestNotFound, ...guestNameTaken }).input(guestRenameInputSchema).output(guestSchema),
+    // Makes every Participant who was the source Guest the target, keeping
+    // what they recorded, then removes the source. Returns the target. If
+    // both took part in one Session it fails with the Sessions, unless
+    // `keepTargetValues`: there the target's Participant stays and the
+    // source's goes. Each Session changed gets a new revision.
+    merge: authed
+      .errors({
+        NOT_FOUND: { message: "Guest not found." },
+        GUESTS_SHARE_SESSIONS: {
+          message: "Both Guests are in the same Sessions. Keep the target's values there to merge them.",
+          data: z.object({ sessionIds: z.string().array() }),
+        },
+      })
+      .input(guestMergeInputSchema)
+      .output(guestSchema),
+    // Removes one of the caller's Guests who is in no Session, so no history
+    // is ever orphaned. Deleting a missing Guest (or another User's) succeeds
+    // and changes nothing.
+    delete: authed
+      .errors({
+        GUEST_IN_USE: {
+          message: "This Guest is in Sessions. Merge them into another Guest instead.",
+          data: z.object({ sessionCount: z.number().int() }),
+        },
+      })
+      .input(guestIdInputSchema)
+      .output(z.void()),
     // The caller's own Guests, by name ignoring case. Nobody else's are ever
     // listed.
     list: authed.output(guestSchema.array()),
