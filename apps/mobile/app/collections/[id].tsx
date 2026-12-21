@@ -59,7 +59,7 @@ export default function CollectionScreen() {
           onPress={() => router.push({ pathname: "/collections/edit/[id]", params: { id } })}
         />
       </View>
-      {topLevel ? <AddItem collectionId={id} level={topLevel} /> : null}
+      {topLevel ? <AddItem collectionId={id} level={topLevel} breadcrumb={[]} /> : null}
     </>
   );
 

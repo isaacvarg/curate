@@ -80,6 +80,8 @@ export const itemDeleteInputSchema = z.object({
   confirmed: z.boolean().optional(),
 });
 
+export type ItemCreateInput = z.infer<typeof itemCreateInputSchema>;
+
 export type ItemSearchSort = z.infer<typeof itemSearchSortSchema>;
 
 export type ItemDeletePreview = z.infer<typeof itemDeletePreviewSchema>;

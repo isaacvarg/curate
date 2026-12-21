@@ -1,4 +1,4 @@
-import { type Session, type SessionParticipantInput, sessionFormFields } from "@repo/shared";
+import { type Guest, type Session, type SessionParticipantInput, sessionFormFields, visibleFields } from "@repo/shared";
 import { useQuery } from "@tanstack/react-query";
 import { uuid } from "expo";
 import { Link, useRouter } from "expo-router";
@@ -7,7 +7,8 @@ import { View } from "react-native";
 import { GuestPicker } from "@/components/guest-picker";
 import { ConfirmDelete } from "@/components/manage";
 import { ParticipantCard } from "@/components/participants";
-import { SyncStatus, useSync, useSyncChanges } from "@/components/sync";
+import { useShownItem } from "@/components/items";
+import { SyncStatus, syncBadge, useSync, useSyncChanges } from "@/components/sync";
 import {
   Button,
   DateInput,
@@ -38,7 +39,7 @@ import {
   shownSessionOf,
   toSessionSave,
 } from "@/lib/session";
-import { type ShownSession, sessionsShown } from "@/lib/sync";
+import { guestsShown, itemsShown, sessionsShown } from "@/lib/sync";
 import { spacing } from "@/theme";
 
 // "19 Dec 2026, 19:30" in the phone's own format, or the day alone.
@@ -61,29 +62,27 @@ function describeRow(session: Session, itemId: string): string | undefined {
   return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
-// How a Session's row says its change hasn't reached the server yet.
-function syncBadge(session: ShownSession): string | undefined {
-  if (session.sync === "needs-attention") return "Needs attention";
-  return session.sync ? "Not yet synced" : undefined;
-}
-
 // An Item's Sessions: how many and when last, the button to log one, and
 // the history newest first. A child Item's history includes its parent's
 // Sessions it was used in. Changes still waiting to sync show at once, with
-// a badge, and count.
+// a badge, and count. `synced` is false for an Item the server doesn't have
+// yet: it has no Sessions there, only those waiting to sync.
 export function SessionHistory({
   itemId,
+  synced = true,
   sessionCount,
   lastSessionOn,
 }: {
   itemId: string;
+  synced?: boolean;
   sessionCount: number;
   lastSessionOn: string | null;
 }) {
   const router = useRouter();
-  const sessions = useQuery(orpc.session.listForItem.queryOptions({ input: { itemId } }));
+  const sessions = useQuery({ ...orpc.session.listForItem.queryOptions({ input: { itemId } }), enabled: synced });
   const changes = useSyncChanges();
-  const shown = sessions.data ? sessionsShown(itemId, sessions.data, changes) : undefined;
+  const list = synced ? sessions.data : [];
+  const shown = list ? sessionsShown(itemId, list, changes) : undefined;
   // The history holds every Session the count does, so with it loaded both
   // come from it and include what's waiting to sync.
   const count = shown ? shown.length : sessionCount;
@@ -111,7 +110,7 @@ export function SessionHistory({
               <ListRow
                 title={describeWhen(session)}
                 subtitle={describeRow(session, itemId)}
-                badge={syncBadge(session)}
+                badge={syncBadge(session.sync)}
                 first={index === 0}
                 last={index === shown.length - 1}
               />
@@ -122,6 +121,8 @@ export function SessionHistory({
     </Section>
   );
 }
+
+const noGuests: Guest[] = [];
 
 // Logs a new Session (`isNew`) or edits one, from `revision`. Each save is
 // checked on the phone with the shared rules, then queued to send the whole
@@ -149,35 +150,56 @@ export function SessionEditor({
   const [issues, setIssues] = useState<string[]>([]);
   const [draft, setDraft] = useState(initial);
   const [confirming, setConfirming] = useState(false);
-  const item = useQuery(orpc.item.get.queryOptions({ input: { id: itemId } }));
-  const hasChildren = (item.data?.childCount ?? 0) > 0;
+  const changes = useSyncChanges();
+  // The Item, which may have been added on the phone and not be synced yet.
+  const { item: shownItem, query: item } = useShownItem(itemId);
+  const collectionId = shownItem?.collectionId;
+  const serverHasChildren = (shownItem?.childCount ?? 0) > 0;
   const children = useQuery({
-    ...orpc.item.list.queryOptions({ input: { collectionId: item.data?.collectionId ?? "", parentId: itemId } }),
-    enabled: item.data !== undefined && hasChildren,
+    ...orpc.item.list.queryOptions({ input: { collectionId: collectionId ?? "", parentId: itemId } }),
+    enabled: collectionId !== undefined && serverHasChildren,
   });
   // The Level's Session form, with only the fields that show for this Item
   // (item.get lists those).
   const collection = useQuery({
-    ...orpc.collection.get.queryOptions({ input: { id: item.data?.collectionId ?? "" } }),
-    enabled: item.data !== undefined,
+    ...orpc.collection.get.queryOptions({ input: { id: collectionId ?? "" } }),
+    enabled: collectionId !== undefined,
   });
   // All of the Level's fields, hidden ones too: the shared rules check
   // visibility from them (item.get lists only the visible ones).
   const levelFields = useQuery({
-    ...orpc.field.list.queryOptions({ input: { levelId: item.data?.levelId ?? "" } }),
-    enabled: item.data !== undefined,
+    ...orpc.field.list.queryOptions({ input: { levelId: shownItem?.levelId ?? "" } }),
+    enabled: shownItem !== undefined,
   });
-  const level = collection.data?.levels.find((candidate) => candidate.id === item.data?.levelId);
-  const form = level && item.data ? sessionFormFields(level, item.data.fields) : undefined;
-  const visibleFieldIds = useMemo(() => new Set(item.data?.fields.map((field) => field.id)), [item.data]);
+  const level = collection.data?.levels.find((candidate) => candidate.id === shownItem?.levelId);
+  // An Item not yet synced has no Attributes, so its fields are those that
+  // show with none set.
+  const itemFields =
+    shownItem?.fields ??
+    (shownItem && level && levelFields.data
+      ? visibleFields({ fields: levelFields.data, verdict: level.overallVerdict }, { attributes: {}, ratings: {} })
+      : undefined);
+  const form = level && itemFields ? sessionFormFields(level, itemFields) : undefined;
+  const visibleFieldIds = useMemo(() => new Set(itemFields?.map((field) => field.id)), [itemFields]);
   // For each Guest Participant's name, and the logger's Guest ids the shared
-  // rules check Guest Participants against.
+  // rules check Guest Participants against: those the server sent, and those
+  // added on the phone and not yet synced. With the list never loaded and the
+  // phone offline, only the latter.
   const guests = useQuery(orpc.guest.list.queryOptions());
-  const guestNames = useMemo(() => new Map(guests.data?.map((guest) => [guest.id, guest.name])), [guests.data]);
-  // Everything the phone checks a save against, from what's been loaded or cached.
-  const childItems = hasChildren ? children.data : [];
+  const serverGuests = guests.data ?? (isUnavailableOffline(guests) ? noGuests : undefined);
+  const shownGuests = useMemo(
+    () => (serverGuests ? guestsShown(serverGuests, changes) : undefined),
+    [serverGuests, changes],
+  );
+  const guestNames = useMemo(() => new Map(shownGuests?.map((guest) => [guest.id, guest.name])), [shownGuests]);
+  // Everything the phone checks a save against, from what's been loaded or
+  // cached, with the children added on the phone (they can be marked used).
+  const serverChildren = serverHasChildren ? children.data : [];
+  const childItems =
+    serverChildren && collectionId !== undefined ? itemsShown(collectionId, itemId, serverChildren, changes) : undefined;
+  const hasChildren = serverHasChildren || (childItems?.length ?? 0) > 0;
   const hasGuests = draft.participants.some((p) => p.person.type === "guest");
-  const guestList = hasGuests ? guests.data : [];
+  const guestList = hasGuests ? shownGuests : [];
   const ready =
     form !== undefined &&
     levelFields.data !== undefined &&
@@ -186,11 +208,11 @@ export function SessionEditor({
     sync !== undefined;
 
   async function save() {
-    if (!sync || !item.data || !level || !levelFields.data || !childItems || !guestList) return;
+    if (!sync || !shownItem || !level || !levelFields.data || !childItems || !guestList) return;
     const input = toSessionSave(id, itemId, draft, visibleFieldIds);
     const result = await sync.saveSession(input, {
       shown: shownSessionOf(input, {
-        item: item.data,
+        item: shownItem,
         children: childItems,
         logger: { id: userId, name: userName },
         guests: guestList,
@@ -201,7 +223,7 @@ export function SessionEditor({
         loggerId: userId,
         level,
         fields: levelFields.data,
-        attributes: item.data.attributes,
+        attributes: shownItem.attributes,
         guestIds: guestList.map((guest) => guest.id),
       },
     });
@@ -231,9 +253,9 @@ export function SessionEditor({
 
   return (
     <>
-      {item.data ? (
+      {shownItem ? (
         <Text variant="heading" accessibilityRole="header">
-          {item.data.name}
+          {shownItem.name}
         </Text>
       ) : null}
       <Section title="When">
@@ -261,11 +283,11 @@ export function SessionEditor({
       </Section>
       {hasChildren ? (
         <Section title="Used">
-          {children.data ? (
-            children.data.length > 0 ? (
+          {childItems ? (
+            childItems.length > 0 ? (
               <MultipleChoice
                 label="Used"
-                options={children.data.map((child) => ({ value: child.id, label: child.name }))}
+                options={childItems.map((child) => ({ value: child.id, label: child.name }))}
                 values={draft.usedItemIds}
                 onChange={(usedItemIds) => update({ usedItemIds })}
               />
@@ -318,7 +340,7 @@ export function SessionEditor({
             )}
             <GuestPicker taking={guestIdsIn(draft)} onAdd={addGuest} />
           </>
-        ) : (item.error && !item.data) || (collection.error && !collection.data) || (levelFields.error && !levelFields.data) ? (
+        ) : (item.error && !shownItem) || (collection.error && !collection.data) || (levelFields.error && !levelFields.data) ? (
           <ErrorText>Couldn't load the Session form.</ErrorText>
         ) : (
           <Loading offline={isUnavailableOffline(item, collection, levelFields)} />

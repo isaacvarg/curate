@@ -1,11 +1,20 @@
 import { createORPCClient, ORPCError } from "@orpc/client";
 import type { ContractRouterClient } from "@orpc/contract";
-import { type Contract, defaultVerdict, type Session, type SessionContext, type SessionSaveInput } from "@repo/shared";
+import {
+  type Contract,
+  defaultVerdict,
+  type Guest,
+  type ItemCreateInput,
+  type ItemSummary,
+  type Session,
+  type SessionContext,
+  type SessionSaveInput,
+} from "@repo/shared";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { memoryStorage } from "./outbox";
 import { createQueryClient } from "./query-cache";
-import { openSync, sessionShown, sessionsShown, syncCounts } from "./sync";
+import { guestsShown, itemShown, itemsShown, openSync, sessionShown, sessionsShown, syncCounts } from "./sync";
 
 const wingspan = { id: "wingspan", name: "Wingspan" };
 
@@ -18,6 +27,8 @@ const orpc = createTanstackQueryUtils(createORPCClient<ContractRouterClient<Cont
 // fetch does with no connection.
 function fakeServer() {
   const sessions = new Map<string, Session>();
+  const items = new Map<string, ItemSummary>();
+  const guests = new Map<string, Guest>();
   const calls: string[] = [];
   const state = {
     online: true,
@@ -44,6 +55,21 @@ function fakeServer() {
     "session.delete": (input: { id: string }) => {
       sessions.delete(input.id);
     },
+    "item.create": (input: ItemCreateInput & { id: string }) => {
+      const item: ItemSummary = {
+        id: input.id,
+        name: input.name,
+        levelId: input.levelId,
+        parentId: input.parentId ?? null,
+        overallRating: null,
+      };
+      items.set(input.id, item);
+      return item;
+    },
+    "guest.upsert": (input: Guest) => {
+      guests.set(input.id, input);
+      return input;
+    },
   };
   const client: ContractRouterClient<Contract> = createORPCClient({
     async call(path: readonly string[], input: unknown) {
@@ -60,7 +86,7 @@ function fakeServer() {
       return result;
     },
   });
-  return { client, sessions, calls, state };
+  return { client, sessions, items, guests, calls, state };
 }
 
 // The phone's connection, as TanStack's onlineManager reports it.
@@ -380,3 +406,203 @@ describe("Session sync", () => {
   });
 });
 
+
+// Phone-generated ids, as the app makes them.
+const ids = {
+  stout: "00000000-0000-4000-8000-0000000000a1",
+  porter: "00000000-0000-4000-8000-0000000000a2",
+  sam: "00000000-0000-4000-8000-0000000000b1",
+  kim: "00000000-0000-4000-8000-0000000000b2",
+};
+
+// A beer under a brewery in a beer Collection.
+const cellar = { id: "cellar", name: "Cellar Brewing", levelId: "breweries" };
+function beerInput(id: string, name: string): ItemCreateInput & { id: string } {
+  return { id, collectionId: "beers", levelId: "beer", parentId: cellar.id, name };
+}
+
+describe("Items and Guests created on the phone", () => {
+  it("shows an Item created with no connection at once in its list, marked pending, and sends it once", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const { sync, queryClient, network } = await open(server);
+    const listKey = orpc.item.list.queryKey({ input: { collectionId: "beers", parentId: cellar.id } });
+    queryClient.setQueryData(listKey, []);
+
+    const result = await sync.createItem(beerInput(ids.stout, "Basement Stout"), { breadcrumb: [cellar] });
+
+    expect(result).toEqual({ success: true });
+    const stout = { id: ids.stout, name: "Basement Stout", levelId: "beer", parentId: cellar.id, overallRating: null };
+    expect(itemsShown("beers", cellar.id, queryClient.getQueryData(listKey) ?? [], sync.changes())).toEqual([
+      { ...stout, sync: "pending" },
+    ]);
+    // Only in the list it was added to.
+    expect(itemsShown("beers", undefined, [], sync.changes())).toEqual([]);
+
+    server.state.online = true;
+    network.set(true);
+    await vi.waitFor(() => expect(sync.changes()).toEqual([]));
+    await sync.flush();
+
+    expect(server.calls).toEqual([`item.create ${ids.stout}`]);
+    // The list keeps showing it, now as the server has it.
+    expect(itemsShown("beers", cellar.id, queryClient.getQueryData(listKey) ?? [], sync.changes())).toEqual([stout]);
+  });
+
+  it("adds a Guest created with no connection to a Session, and sends the Guest, then the Session, once each", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const { sync, queryClient, network } = await open(server);
+    const guestsKey = orpc.guest.list.queryKey();
+    queryClient.setQueryData(guestsKey, [{ id: ids.kim, name: "Kim" }]);
+
+    expect(await sync.upsertGuest({ id: ids.sam, name: " Sam " })).toEqual({ success: true });
+    const guests = guestsShown(queryClient.getQueryData(guestsKey) ?? [], sync.changes());
+    expect(guests).toEqual([{ id: ids.kim, name: "Kim" }, { id: ids.sam, name: "Sam", sync: "pending" }]);
+
+    const save = saveInput("s1", { participants: [guestTakingPart(ids.sam)] });
+    const result = await sync.saveSession(save, {
+      shown: shownOf(save),
+      context: { ...context, guestIds: guests.map((guest) => guest.id) },
+    });
+    expect(result).toEqual({ success: true });
+
+    server.state.online = true;
+    network.set(true);
+    await vi.waitFor(() => expect(sync.changes()).toEqual([]));
+    await sync.flush();
+
+    expect(server.calls).toEqual([`guest.upsert ${ids.sam}`, "session.save s1"]);
+    expect(guestsShown(queryClient.getQueryData(guestsKey) ?? [], sync.changes())).toEqual([
+      { id: ids.kim, name: "Kim" },
+      { id: ids.sam, name: "Sam" },
+    ]);
+  });
+
+  it("opens an Item created with no connection before the server has it, unrated and with nothing logged", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const { sync } = await open(server);
+
+    await sync.createItem(beerInput(ids.stout, "Basement Stout"), { breadcrumb: [cellar] });
+
+    expect(itemShown(ids.stout, undefined, sync.changes())).toEqual({
+      id: ids.stout,
+      name: "Basement Stout",
+      collectionId: "beers",
+      levelId: "beer",
+      parentId: cellar.id,
+      breadcrumb: [cellar],
+      overallRating: null,
+      sessionCount: 0,
+      lastSessionOn: null,
+      childCount: 0,
+      attributes: {},
+      sync: "pending",
+    });
+    expect(itemShown(ids.porter, undefined, sync.changes())).toBeUndefined();
+  });
+
+  it("refuses a new Item with no name on the phone, without queuing it", async () => {
+    const server = fakeServer();
+    const { sync } = await open(server);
+
+    const result = await sync.createItem(beerInput(ids.stout, "  "), { breadcrumb: [cellar] });
+
+    expect(result).toEqual({ success: false, message: "Enter a name." });
+    expect(sync.changes()).toEqual([]);
+  });
+
+  it("sends a Session of an Item created on the phone only once the server has the Item", async () => {
+    const server = fakeServer();
+    const { sync } = await open(server);
+    server.state.reject = (path) =>
+      path === "item.create" ? new ORPCError("SERVICE_UNAVAILABLE", { status: 503 }) : undefined;
+
+    await sync.createItem(beerInput(ids.stout, "Basement Stout"), { breadcrumb: [cellar] });
+    const save = saveInput("s1", { itemId: ids.stout });
+    await sync.saveSession(save, { shown: shownOf(save), context });
+    await sync.flush();
+
+    expect(server.calls).toEqual([]);
+    expect(sync.changes().map((c) => c.status)).toEqual(["pending", "pending"]);
+
+    server.state.reject = undefined;
+    await sync.flush();
+    expect(server.calls).toEqual([`item.create ${ids.stout}`, "session.save s1"]);
+    expect(sync.changes()).toEqual([]);
+  });
+
+  it("holds a Session whose new Guest the server refuses, flags both, and sends the rest", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const { sync } = await open(server);
+    server.state.reject = (path, input) =>
+      path === "guest.upsert" && input.id === ids.sam
+        ? new ORPCError("GUEST_NAME_TAKEN", {
+            defined: true,
+            status: 409,
+            message: "You already have a Guest called Sam.",
+            data: { guestId: "another-sam" },
+          })
+        : undefined;
+
+    await sync.upsertGuest({ id: ids.sam, name: "Sam" });
+    const withSam = saveInput("s1", { participants: [guestTakingPart(ids.sam)] });
+    await sync.saveSession(withSam, { shown: shownOf(withSam), context: { ...context, guestIds: [ids.sam] } });
+    await sync.upsertGuest({ id: ids.kim, name: "Kim" });
+    const alone = saveInput("s2");
+    await sync.saveSession(alone, { shown: shownOf(alone), context });
+
+    server.state.online = true;
+    await sync.flush();
+
+    expect(server.calls).toEqual([`guest.upsert ${ids.kim}`, "session.save s2"]);
+    expect(sync.changes().map((c) => [c.mutation.recordId, c.status, c.reason])).toEqual([
+      [ids.sam, "needs-attention", "You already have a Guest called Sam."],
+      ["s1", "held", undefined],
+    ]);
+    expect(guestsShown([], sync.changes())).toEqual([{ id: ids.sam, name: "Sam", sync: "needs-attention" }]);
+    expect(sessionsShown(wingspan.id, [], sync.changes())).toEqual([{ ...shownOf(withSam), sync: "held" }]);
+  });
+
+  it("holds a Session of an Item the server refuses, flags both, and sends the rest", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const { sync } = await open(server);
+    server.state.reject = (path, input) =>
+      path === "item.create" && input.id === ids.stout
+        ? new ORPCError("INVALID_STRUCTURE", { defined: true, status: 400, message: "This Item can't go there." })
+        : undefined;
+
+    await sync.createItem(beerInput(ids.stout, "Basement Stout"), { breadcrumb: [cellar] });
+    const ofStout = saveInput("s1", { itemId: ids.stout });
+    await sync.saveSession(ofStout, { shown: shownOf(ofStout), context });
+    await sync.createItem(beerInput(ids.porter, "Porch Porter"), { breadcrumb: [cellar] });
+    const ofPorter = saveInput("s2", { itemId: ids.porter });
+    await sync.saveSession(ofPorter, { shown: shownOf(ofPorter), context });
+
+    server.state.online = true;
+    await sync.flush();
+
+    expect(server.calls).toEqual([`item.create ${ids.porter}`, "session.save s2"]);
+    expect(sync.changes().map((c) => [c.mutation.recordId, c.status, c.reason])).toEqual([
+      [ids.stout, "needs-attention", "This Item can't go there."],
+      ["s1", "held", undefined],
+    ]);
+    expect(itemsShown("beers", cellar.id, [], sync.changes()).map((i) => [i.id, i.sync])).toEqual([
+      [ids.stout, "needs-attention"],
+    ]);
+  });
+});
+
+// A Guest Participant with nothing recorded yet.
+function guestTakingPart(guestId: string) {
+  return {
+    id: "00000000-0000-4000-8000-000000000001",
+    person: { type: "guest" as const, guestId },
+    verdict: null,
+    fields: {},
+    notes: "",
+  };
+}
