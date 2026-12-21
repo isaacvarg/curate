@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { ActivityIndicator, ScrollView, View } from "react-native";
-import { CircleAlert } from "lucide-react-native";
+import { CircleAlert, CloudOff } from "lucide-react-native";
 import { icon, radii, spacing, useTheme } from "@/theme";
 import { Text } from "./text";
 
@@ -62,9 +62,23 @@ export function Card({ children, padded = true }: { children: ReactNode; padded?
   );
 }
 
-// A first load in progress.
-export function Loading() {
+// A first load in progress. `offline` says it can't happen yet: the phone is
+// offline and hasn't kept this from an earlier visit (isUnavailableOffline).
+export function Loading({ offline = false }: { offline?: boolean }) {
   const { colors } = useTheme();
+  if (offline) {
+    return (
+      <View
+        accessibilityLiveRegion="polite"
+        style={{ paddingVertical: spacing["2xl"], alignItems: "center", gap: spacing.sm }}
+      >
+        <CloudOff size={icon.size} strokeWidth={icon.stroke} color={colors["ink-muted"]} />
+        <Text variant="ui" tone="ink-muted" style={{ textAlign: "center" }}>
+          Not available offline. It hasn't been opened on this phone yet, so it loads when you're back online.
+        </Text>
+      </View>
+    );
+  }
   return (
     <View style={{ paddingVertical: spacing["2xl"], alignItems: "center" }}>
       <ActivityIndicator color={colors["ink-muted"]} accessibilityLabel="Loading" />

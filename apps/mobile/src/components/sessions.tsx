@@ -20,6 +20,7 @@ import {
 import { orpc, queryClient } from "@/lib/api";
 import { formatIsoDate, parseIsoDate } from "@/lib/attribute";
 import { errorMessage } from "@/lib/errors";
+import { isUnavailableOffline } from "@/lib/query-cache";
 import {
   describeSessionCount,
   formatSessionTime,
@@ -72,10 +73,12 @@ export function SessionHistory({
         {last ? ` · last ${last.toLocaleDateString(undefined, { dateStyle: "medium" })}` : ""}
       </Text>
       <Button title="Log Session" onPress={() => router.push({ pathname: "/sessions/new", params: { itemId } })} />
-      {sessions.error ? (
-        <ErrorText>Couldn't load the Sessions.</ErrorText>
-      ) : !sessions.data ? (
-        <Loading />
+      {!sessions.data ? (
+        sessions.error ? (
+          <ErrorText>Couldn't load the Sessions.</ErrorText>
+        ) : (
+          <Loading offline={isUnavailableOffline(sessions)} />
+        )
       ) : sessions.data.length === 0 ? null : (
         <View>
           {sessions.data.map((session, index) => (
@@ -194,7 +197,7 @@ export function SessionEditor({
           ) : children.error ? (
             <ErrorText>Couldn't load what could be used.</ErrorText>
           ) : (
-            <Loading />
+            <Loading offline={isUnavailableOffline(children)} />
           )}
           <Hint>Mark what you used alongside it. It counts toward their Sessions too.</Hint>
         </Section>

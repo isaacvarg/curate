@@ -10,6 +10,7 @@ import { OverallRatingControl } from "@/components/overall-rating";
 import { SessionHistory } from "@/components/sessions";
 import { orpc } from "@/lib/api";
 import type { ValueDraft } from "@/lib/attribute";
+import { isUnavailableOffline } from "@/lib/query-cache";
 import { visibleFieldsWithDrafts } from "@/lib/visibility";
 import { spacing } from "@/theme";
 
@@ -32,7 +33,8 @@ export default function ItemScreen() {
     enabled: item.data !== undefined,
   });
 
-  if (item.error || collection.error) {
+  // A failed refresh leaves what was loaded before on screen.
+  if ((item.error && !item.data) || (collection.error && !collection.data)) {
     const notFound = isDefinedError(item.error) && item.error.code === "NOT_FOUND";
     return (
       <Screen>
@@ -44,7 +46,7 @@ export default function ItemScreen() {
   if (!item.data || !collection.data) {
     return (
       <Screen>
-        <Loading />
+        <Loading offline={isUnavailableOffline(item, collection)} />
       </Screen>
     );
   }

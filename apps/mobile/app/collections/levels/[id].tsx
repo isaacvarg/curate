@@ -20,6 +20,7 @@ import {
 import { ScaleEditor } from "@/components/scale-editor";
 import { api, orpc, queryClient } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import { isUnavailableOffline } from "@/lib/query-cache";
 import {
   describeScale,
   parseScaleDraft,
@@ -50,7 +51,7 @@ export default function LevelSettings() {
   if (!collection.data) {
     return (
       <Screen>
-        <Loading />
+        <Loading offline={isUnavailableOffline(collection)} />
       </Screen>
     );
   }

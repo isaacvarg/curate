@@ -5,6 +5,7 @@ import { Link } from "expo-router";
 import { type ReactNode, useState } from "react";
 import { Button, CardList, EmptyText, ErrorText, ListRow, Loading, Section, TextField } from "@/components/ui";
 import { orpc, queryClient } from "@/lib/api";
+import { isUnavailableOffline } from "@/lib/query-cache";
 import { formatVerdict } from "@/lib/verdict";
 
 // The Items in a Collection under one parent, or at the top Level when there's
@@ -31,7 +32,7 @@ export function ItemList({
       data={items.data}
       keyExtractor={(item) => item.id}
       header={header}
-      placeholder={items.error ? <ErrorText>Couldn't load these Items.</ErrorText> : <Loading />}
+      placeholder={items.error ? <ErrorText>Couldn't load these Items.</ErrorText> : <Loading offline={isUnavailableOffline(items)} />}
       empty={<EmptyText>{emptyText}</EmptyText>}
       renderRow={(item, position) => (
         <Link href={{ pathname: "/items/[id]", params: { id: item.id } }} asChild>

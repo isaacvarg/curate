@@ -4,6 +4,7 @@ import { useLocalSearchParams } from "expo-router";
 import { SessionEditor } from "@/components/sessions";
 import { ErrorText, Loading, Screen } from "@/components/ui";
 import { orpc } from "@/lib/api";
+import { isUnavailableOffline } from "@/lib/query-cache";
 import { sessionDraftOf } from "@/lib/session";
 
 // Edits a logged Session, or deletes it after confirming.
@@ -11,7 +12,7 @@ export default function EditSession() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const session = useQuery(orpc.session.get.queryOptions({ input: { id } }));
 
-  if (session.error) {
+  if (session.error && !session.data) {
     const notFound = isDefinedError(session.error) && session.error.code === "NOT_FOUND";
     return (
       <Screen>
@@ -23,7 +24,7 @@ export default function EditSession() {
   if (!session.data) {
     return (
       <Screen>
-        <Loading />
+        <Loading offline={isUnavailableOffline(session)} />
       </Screen>
     );
   }

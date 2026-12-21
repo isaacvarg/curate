@@ -6,6 +6,7 @@ import { ObservationEditor } from "@/components/observation-editor";
 import { RatingFieldEditor } from "@/components/rating-field-editor";
 import { ErrorText, Loading, Screen } from "@/components/ui";
 import { orpc } from "@/lib/api";
+import { isUnavailableOffline } from "@/lib/query-cache";
 
 // Edits one Attribute, Rating field or Observation of the Level named in the route.
 export default function EditField() {
@@ -24,7 +25,7 @@ export default function EditField() {
   if (!fields.data) {
     return (
       <Screen>
-        <Loading />
+        <Loading offline={isUnavailableOffline(fields)} />
       </Screen>
     );
   }

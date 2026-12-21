@@ -7,6 +7,7 @@ import { ErrorText, Loading, Screen } from "@/components/ui";
 import { errorMessage } from "@/lib/errors";
 import { orpc, queryClient } from "@/lib/api";
 import { describeCollectionDelete } from "@/lib/delete-preview";
+import { isUnavailableOffline } from "@/lib/query-cache";
 
 // Rename a Collection, or delete it after seeing how many Items and Overall
 // Ratings go with it.
@@ -44,7 +45,7 @@ export default function EditCollection() {
   if (!collection.data) {
     return (
       <Screen>
-        <Loading />
+        <Loading offline={isUnavailableOffline(collection)} />
       </Screen>
     );
   }

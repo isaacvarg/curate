@@ -29,6 +29,7 @@ import { attributeTypes } from "@/lib/attribute";
 import { errorMessage } from "@/lib/errors";
 import { describeObservation } from "@/lib/observation";
 import { type FieldGroup, orderAfterMove } from "@/lib/order";
+import { isUnavailableOffline } from "@/lib/query-cache";
 import { describeScale } from "@/lib/verdict-settings";
 import { spacing } from "@/theme";
 
@@ -60,7 +61,7 @@ export default function LevelFields() {
   if (!collection.data || !fields.data) {
     return (
       <Screen>
-        <Loading />
+        <Loading offline={isUnavailableOffline(collection, fields)} />
       </Screen>
     );
   }
