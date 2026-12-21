@@ -25,6 +25,7 @@ import {
   type ValueDraft,
 } from "@/lib/attribute";
 import { errorMessage } from "@/lib/errors";
+import { isUnavailableOffline } from "@/lib/query-cache";
 import { spacing } from "@/theme";
 
 // An Item's Attributes: every Attribute configured at its Level, filled in
@@ -46,8 +47,9 @@ export function ItemAttributes({
 }) {
   const fields = useQuery(orpc.field.list.queryOptions({ input: { levelId } }));
 
-  if (fields.error) return <ErrorText>Couldn't load the Attributes.</ErrorText>;
-  if (!fields.data) return <Loading />;
+  if (!fields.data) {
+    return fields.error ? <ErrorText>Couldn't load the Attributes.</ErrorText> : <Loading offline={isUnavailableOffline(fields)} />;
+  }
   const attributes = fields.data.filter((field): field is AttributeField => field.kind === "attribute");
   if (attributes.length === 0) return <EmptyText>No Attributes yet. Add them in the Level's settings.</EmptyText>;
 

@@ -3,6 +3,7 @@ import { Link, useRouter } from "expo-router";
 import { Button, CardList, EmptyText, ErrorText, ListRow, Loading, Section } from "@/components/ui";
 import { orpc, queryClient } from "@/lib/api";
 import { authClient } from "@/lib/auth-client";
+import { isUnavailableOffline } from "@/lib/query-cache";
 
 // Home: the signed-in User's Collections.
 export default function Collections() {
@@ -24,7 +25,7 @@ export default function Collections() {
           <ErrorText>{collections.error ? "Couldn't load your Collections." : null}</ErrorText>
         </Section>
       }
-      placeholder={collections.error ? null : <Loading />}
+      placeholder={collections.error ? null : <Loading offline={isUnavailableOffline(collections)} />}
       empty={<EmptyText>No Collections yet.</EmptyText>}
       renderRow={(item, position) => (
         <Link href={{ pathname: "/collections/[id]", params: { id: item.id } }} asChild>

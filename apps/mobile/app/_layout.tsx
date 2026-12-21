@@ -1,18 +1,25 @@
 import { product } from "@repo/shared/product";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
 import { useFonts } from "expo-font";
 import { Stack, ThemeProvider } from "expo-router";
+import Storage from "expo-sqlite/kv-store";
 import { StatusBar } from "expo-status-bar";
+import { useMemo } from "react";
 import { View } from "react-native";
 import { Loading, Text } from "@/components/ui";
 import { queryClient } from "@/lib/api";
 import { authClient } from "@/lib/auth-client";
+import { cachePersistOptions } from "@/lib/query-cache";
 import { fontFiles, headerBackTitleStyle, headerTitleStyle, navigationTheme, useTheme } from "@/theme";
 
 export default function RootLayout() {
   const { data: session, isPending } = authClient.useSession();
   const [fontsLoaded, fontError] = useFonts(fontFiles);
   const { dark, colors } = useTheme();
+  // The query cache is kept on the phone for whoever is signed in. Signing out
+  // or in as someone else throws the last user's away.
+  const userId = session?.user.id ?? "";
+  const persistOptions = useMemo(() => cachePersistOptions({ storage: Storage, userId }), [userId]);
 
   // Without the fonts the app still works in the system font, so a failed load doesn't block it.
   if (isPending || (!fontsLoaded && !fontError)) {
@@ -26,7 +33,7 @@ export default function RootLayout() {
   const signedIn = Boolean(session);
 
   return (
-    <QueryClientProvider client={queryClient}>
+    <PersistQueryClientProvider client={queryClient} persistOptions={persistOptions}>
       <ThemeProvider value={navigationTheme(dark)}>
         <StatusBar style="auto" />
         <Stack
@@ -70,6 +77,6 @@ export default function RootLayout() {
           </Stack.Protected>
         </Stack>
       </ThemeProvider>
-    </QueryClientProvider>
+    </PersistQueryClientProvider>
   );
 }

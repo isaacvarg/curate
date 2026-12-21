@@ -7,6 +7,7 @@ import { ErrorText, Loading, Screen } from "@/components/ui";
 import { errorMessage } from "@/lib/errors";
 import { orpc, queryClient } from "@/lib/api";
 import { describeItemDelete } from "@/lib/delete-preview";
+import { isUnavailableOffline } from "@/lib/query-cache";
 
 // Rename an Item, or delete it after seeing how many Items inside it and
 // Overall Ratings go with it.
@@ -48,7 +49,7 @@ export default function EditItem() {
   if (!item.data) {
     return (
       <Screen>
-        <Loading />
+        <Loading offline={isUnavailableOffline(item)} />
       </Screen>
     );
   }

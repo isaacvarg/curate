@@ -5,6 +5,7 @@ import { View } from "react-native";
 import { AddItem, ItemList } from "@/components/items";
 import { Button, ErrorText, Hint, Loading, Screen } from "@/components/ui";
 import { orpc } from "@/lib/api";
+import { isUnavailableOffline } from "@/lib/query-cache";
 
 // A Collection: its top-level Items, and adding one.
 export default function CollectionScreen() {
@@ -24,7 +25,7 @@ export default function CollectionScreen() {
   if (!collection.data) {
     return (
       <Screen>
-        <Loading />
+        <Loading offline={isUnavailableOffline(collection)} />
       </Screen>
     );
   }

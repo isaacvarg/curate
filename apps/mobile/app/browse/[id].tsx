@@ -19,6 +19,7 @@ import {
 } from "@/components/ui";
 import { api, orpc } from "@/lib/api";
 import { sortChoices, sortFor } from "@/lib/item-search";
+import { isUnavailableOffline } from "@/lib/query-cache";
 import { formatVerdict } from "@/lib/verdict";
 
 const PAGE_SIZE = 50;
@@ -45,7 +46,7 @@ export default function BrowseLevel() {
   if (!collection.data || !level || !fields.data) {
     return (
       <Screen>
-        <Loading />
+        <Loading offline={isUnavailableOffline(collection, fields)} />
       </Screen>
     );
   }
@@ -171,7 +172,7 @@ function Results({
       data={error && !items ? [] : items}
       keyExtractor={(item) => item.id}
       header={header}
-      placeholder={<Loading />}
+      placeholder={<Loading offline={isUnavailableOffline(search)} />}
       empty={<EmptyText>{filter ? "No Items match this filter." : "Nothing here yet."}</EmptyText>}
       renderRow={(item, position) => (
         <Link href={{ pathname: "/items/[id]", params: { id: item.id } }} asChild>

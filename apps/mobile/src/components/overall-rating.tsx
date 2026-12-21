@@ -5,6 +5,7 @@ import { View } from "react-native";
 import { Button, Card, ErrorText, Hint, Loading } from "@/components/ui";
 import { RatingControl } from "@/components/rating-control";
 import { orpc, queryClient } from "@/lib/api";
+import { isUnavailableOffline } from "@/lib/query-cache";
 import { spacing } from "@/theme";
 
 // The caller's Overall Rating of an Item: the Verdict, then each Rating field
@@ -39,7 +40,7 @@ export function OverallRatingControl({
     set.mutate({ itemId, fields: { [fieldId]: value } });
 
   let errorText: string | null = null;
-  if (fields.error) {
+  if (fields.error && !fields.data) {
     errorText = "Couldn't load the Rating fields.";
   } else if (isDefinedError(set.error) && set.error.code === "VALUE_OUT_OF_SCALE") {
     errorText = "That isn't on this scale.";
@@ -59,7 +60,7 @@ export function OverallRatingControl({
           busy={busy}
           onChoose={setVerdict}
         />
-        {fields.isPending ? <Loading /> : null}
+        {fields.isPending ? <Loading offline={isUnavailableOffline(fields)} /> : null}
         {ratingFields.map((field) => (
           <RatingControl
             key={field.id}
