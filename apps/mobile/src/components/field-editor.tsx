@@ -2,12 +2,12 @@ import { ORPCError } from "@orpc/client";
 import type { AttributeField } from "@repo/shared";
 import { useMutation } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { ChevronDown, ChevronUp, X } from "lucide-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 import { FieldCondition } from "@/components/field-condition";
 import { FieldDelete } from "@/components/field-delete";
-import { Button, ErrorText, Hint, IconButton, Label, NumberInput, Section, SingleChoice, TextField } from "@/components/ui";
+import { OptionsEditor } from "@/components/options-editor";
+import { Button, ErrorText, Hint, NumberInput, Section, SingleChoice, TextField } from "@/components/ui";
 import { api, orpc, queryClient } from "@/lib/api";
 import {
   type AttributeDraft,
@@ -18,7 +18,6 @@ import {
   typeLockedMessage,
 } from "@/lib/attribute";
 import { errorMessage } from "@/lib/errors";
-import { moveItem } from "@/lib/order";
 import { spacing } from "@/theme";
 
 // Adds an Attribute to a Level, or edits one: its name, its type and the
@@ -113,42 +112,12 @@ export function FieldEditor({ levelId, field }: { levelId: string; field?: Attri
 
       {draft.type === "singleChoice" || draft.type === "multipleChoice" ? (
         <Section title="Options">
-          {draft.options.map((option, index) => (
-            // Options have no stable key until saved; the index is the row's identity while editing.
-            <View key={index} style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
-              <View style={{ flex: 1 }}>
-                <TextField
-                  placeholder={`Option ${index + 1}`}
-                  value={option.label}
-                  onChangeText={(label) => setOptions(draft.options.map((o, i) => (i === index ? { ...o, label } : o)))}
-                />
-              </View>
-              <IconButton
-                icon={ChevronUp}
-                label={`Move option ${index + 1} up`}
-                disabled={index === 0}
-                onPress={() => setOptions(moveItem(draft.options, index, -1))}
-              />
-              <IconButton
-                icon={ChevronDown}
-                label={`Move option ${index + 1} down`}
-                disabled={index === draft.options.length - 1}
-                onPress={() => setOptions(moveItem(draft.options, index, 1))}
-              />
-              <IconButton
-                icon={X}
-                label={`Remove option ${index + 1}`}
-                onPress={() =>
-                  // A saved option may be in use: deleting it goes through the
-                  // preview. A new one is just dropped from the draft.
-                  field && option.id !== undefined
-                    ? setRemoving({ id: option.id, label: option.label })
-                    : setOptions(draft.options.filter((_, i) => i !== index))
-                }
-              />
-            </View>
-          ))}
-          <Button variant="secondary" title="Add option" onPress={() => setOptions([...draft.options, { label: "" }])} />
+          <OptionsEditor
+            options={draft.options}
+            onChange={setOptions}
+            // A saved option may be in use: deleting it goes through the preview.
+            onRemoveSaved={field ? setRemoving : undefined}
+          />
           {field ? (
             <Hint>
               Renaming an option updates every Item that uses it. Removing a saved option shows how many Items use it

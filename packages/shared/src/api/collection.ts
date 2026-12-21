@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ratingScaleSchema } from "../rating-scale";
+import { sessionFormSchema } from "../session-form";
 
 // The single Level a flat Collection (beer, tinned fish) gets when no Level
 // names are given.
@@ -20,6 +21,7 @@ export const levelSchema = z.object({
   name: z.string(),
   position: z.number().int(),
   overallVerdict: z.object({ name: z.string(), scale: ratingScaleSchema }),
+  sessionForm: sessionFormSchema,
 });
 
 // Only "owner" for now; the household slice adds more roles.

@@ -112,8 +112,7 @@ model CollectionMember {
 }
 
 // Positions are contiguous from 0 (the top Level). The overallVerdict columns
-// hold its Overall Verdict, named so a Session rating's Verdict can sit beside
-// it later.
+// hold its Overall Verdict, and the sessionVerdict columns its Session Verdict.
 model Level {
   id                  String     @id @default(uuid(7))
   collectionId        String
@@ -123,6 +122,13 @@ model Level {
   overallVerdictName  String
   // A RatingScale from @repo/shared, parsed with its schema when read.
   overallVerdictScale Json
+  // How Sessions at this Level are rated. In "own" mode the Session Verdict
+  // below is used; it is kept when switching back to "sameAsOverall" (hand-
+  // written CHECK level_session_verdict_check: both set or neither, and set
+  // in "own" mode). Its scale is a RatingScale, as for the Overall Verdict.
+  sessionFormMode     SessionFormMode @default(sameAsOverall)
+  sessionVerdictName  String?
+  sessionVerdictScale Json?
   createdAt           DateTime   @default(now())
   updatedAt           DateTime   @updatedAt
   items               Item[]
@@ -235,6 +241,16 @@ enum FieldKind {
   observation
 
   @@map("field_kind")
+}
+
+// Whether a Level's Session form mirrors its Overall Rating (Overall Verdict
+// and overall Rating fields) or has its own Session Verdict and session Rating
+// fields. Observations are on the Session form either way.
+enum SessionFormMode {
+  sameAsOverall
+  own
+
+  @@map("session_form_mode")
 }
 
 // Which form a Rating field or an Observation is asked on.

@@ -1,5 +1,5 @@
-import { isDefinedError } from "@orpc/client";
-import { type Level, sameRatingScale } from "@repo/shared";
+import { isDefinedError, ORPCError } from "@orpc/client";
+import { type Level, sameRatingScale, type SessionFormMode, type Verdict } from "@repo/shared";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
@@ -13,11 +13,12 @@ import {
   Loading,
   Screen,
   Section,
+  SegmentedControl,
   Text,
   TextField,
 } from "@/components/ui";
 import { ScaleEditor } from "@/components/scale-editor";
-import { orpc, queryClient } from "@/lib/api";
+import { api, orpc, queryClient } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import {
   describeScale,
@@ -31,7 +32,8 @@ import { spacing } from "@/theme";
 // Level settings for a Collection: rename any Level, add a Level below the
 // deepest one, or remove the deepest Level while it has no Items. Only the
 // deepest Level can be added or removed (Levels are never inserted
-// mid-structure). Each Level's row also configures its Overall Verdict.
+// mid-structure). Each Level's row also configures its Overall Verdict and its
+// Session form.
 export default function LevelSettings() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const collection = useQuery(orpc.collection.get.queryOptions({ input: { id } }));
@@ -71,7 +73,7 @@ export default function LevelSettings() {
 
 function levelRowKey(level: Level): string {
   const { name, scale } = level.overallVerdict;
-  return `${level.id}:${level.name}:${name}:${JSON.stringify(scale)}`;
+  return `${level.id}:${level.name}:${name}:${JSON.stringify(scale)}:${JSON.stringify(level.sessionForm)}`;
 }
 
 // Refreshes the Collection (and its Levels) everywhere it's shown.
@@ -105,7 +107,8 @@ function LevelRow({ level, collectionId }: { level: Level; collectionId: string 
       <ErrorText>
         {rename.error ? errorMessage(rename.error, { fallback: "Couldn't rename it.", badRequest: levelNameMissing }) : null}
       </ErrorText>
-      <VerdictSettings level={level} />
+      <VerdictSettings level={level} verdict="overall" />
+      <SessionFormSettings level={level} />
       <Button
         variant="secondary"
         title="Fields"
@@ -118,20 +121,22 @@ function LevelRow({ level, collectionId }: { level: Level; collectionId: string 
   );
 }
 
-// The Level's Overall Verdict: its name (always editable) and its scale
-// (refused by the server with SCALE_LOCKED once anyone has rated at this
-// Level). Starts from the saved Verdict; LevelRow's key resets it after a save.
-function VerdictSettings({ level }: { level: Level }) {
-  const saved = level.overallVerdict;
+// One of the Level's Verdicts: the Overall Verdict, or the Session Verdict of
+// a Level with its own Session form. Its name is always editable; its scale is
+// refused by the server with SCALE_LOCKED once ratings on it exist. Starts
+// from the saved Verdict; LevelRow's key resets it after a save.
+function VerdictSettings({ level, verdict }: { level: Level; verdict: "overall" | "session" }) {
+  const saved: Verdict =
+    verdict === "session" && level.sessionForm.mode === "own" ? level.sessionForm.verdict : level.overallVerdict;
   const [name, setName] = useState(saved.name);
   const [draft, setDraft] = useState<ScaleDraft>(() => toScaleDraft(saved.scale));
-  const update = useMutation(
-    orpc.level.updateVerdict.mutationOptions({
-      // Items show their Verdict on this scale, so refresh them too.
-      onSuccess: () =>
-        Promise.all([invalidateCollection(), queryClient.invalidateQueries({ queryKey: orpc.item.key() })]),
-    }),
-  );
+  const update = useMutation({
+    mutationFn: (input: Parameters<typeof api.level.updateVerdict>[0]) =>
+      verdict === "overall" ? api.level.updateVerdict(input) : api.level.updateSessionVerdict(input),
+    // Items show their Verdict on this scale, so refresh them too.
+    onSuccess: () =>
+      Promise.all([invalidateCollection(), queryClient.invalidateQueries({ queryKey: orpc.item.key() })]),
+  });
 
   const parsed = parseScaleDraft(draft);
   const nameChanged = name.trim() !== saved.name;
@@ -149,8 +154,12 @@ function VerdictSettings({ level }: { level: Level }) {
 
   let error: string | null = null;
   if (update.error) {
-    if (isDefinedError(update.error) && update.error.code === "SCALE_LOCKED") {
-      error = scaleLockedMessage(update.error.data.ratingCount);
+    // The contract types these errors; the mutation serves both procedures.
+    const defined = update.error instanceof ORPCError && update.error.defined ? update.error : null;
+    if (defined?.code === "SCALE_LOCKED") {
+      error = scaleLockedMessage((defined.data as { ratingCount: number }).ratingCount);
+    } else if (defined?.code === "SAME_AS_OVERALL") {
+      error = "This Level's Session form is now the same as Overall, so it has no Session Verdict to change.";
     } else {
       error = errorMessage(update.error, {
         fallback: "Couldn't save the Verdict.",
@@ -162,7 +171,7 @@ function VerdictSettings({ level }: { level: Level }) {
   return (
     <View style={{ gap: spacing.md, paddingTop: spacing.sm }}>
       <Text variant="ui-strong">
-        Verdict: {saved.name}, {describeScale(saved.scale)}
+        {verdict === "overall" ? "Verdict" : "Session Verdict"}: {saved.name}, {describeScale(saved.scale)}
       </Text>
       <TextField placeholder="Verdict name, e.g. Score" value={name} onChangeText={setName} />
 
@@ -170,8 +179,53 @@ function VerdictSettings({ level }: { level: Level }) {
 
       <ErrorText>{scaleError ?? error}</ErrorText>
       {nameChanged || scaleChanged ? (
-        <Button title={update.isPending ? "Saving…" : "Save Verdict"} onPress={save} disabled={!canSave} />
+        <Button
+          title={update.isPending ? "Saving…" : verdict === "overall" ? "Save Verdict" : "Save Session Verdict"}
+          onPress={save}
+          disabled={!canSave}
+        />
       ) : null}
+    </View>
+  );
+}
+
+const sessionFormModes: { value: SessionFormMode; label: string }[] = [
+  { value: "sameAsOverall", label: "Same as Overall" },
+  { value: "own", label: "Its own" },
+];
+
+// What a Session at this Level asks each Participant: the same Verdict and
+// Rating fields as the Overall Rating, or a Session Verdict and session Rating
+// fields of its own. Its own Session Verdict starts as a copy of the Overall
+// Verdict and is kept if the form goes back to the same as Overall.
+function SessionFormSettings({ level }: { level: Level }) {
+  const setMode = useMutation({
+    mutationFn: (mode: SessionFormMode) => api.level.setSessionFormMode({ id: level.id, mode }),
+    onSuccess: invalidateCollection,
+  });
+  const own = level.sessionForm.mode === "own";
+
+  return (
+    <View style={{ gap: spacing.md, paddingTop: spacing.sm }}>
+      <Text variant="ui-strong">Session form</Text>
+      <SegmentedControl
+        label={`Session form for ${level.name}`}
+        options={sessionFormModes}
+        value={level.sessionForm.mode}
+        disabled={setMode.isPending}
+        onChange={(mode) => {
+          if (mode !== level.sessionForm.mode) setMode.mutate(mode);
+        }}
+      />
+      <Hint>
+        {own
+          ? "Sessions get their own Verdict and Rating fields. Observations are asked either way."
+          : `Sessions ask the ${level.overallVerdict.name} Verdict and the Overall Rating's fields, per Participant. Observations are asked either way.`}
+      </Hint>
+      <ErrorText>
+        {setMode.error ? errorMessage(setMode.error, { fallback: "Couldn't change the Session form." }) : null}
+      </ErrorText>
+      {own ? <VerdictSettings level={level} verdict="session" /> : null}
     </View>
   );
 }

@@ -2,11 +2,12 @@ import { isDefinedError } from "@orpc/client";
 import { useQuery } from "@tanstack/react-query";
 import { Stack, useLocalSearchParams } from "expo-router";
 import { FieldEditor } from "@/components/field-editor";
+import { ObservationEditor } from "@/components/observation-editor";
 import { RatingFieldEditor } from "@/components/rating-field-editor";
 import { ErrorText, Loading, Screen } from "@/components/ui";
 import { orpc } from "@/lib/api";
 
-// Edits one Attribute or Rating field of the Level named in the route.
+// Edits one Attribute, Rating field or Observation of the Level named in the route.
 export default function EditField() {
   const { id, levelId } = useLocalSearchParams<{ id: string; levelId: string }>();
   const fields = useQuery(orpc.field.list.queryOptions({ input: { levelId } }));
@@ -44,8 +45,7 @@ export default function EditField() {
       ) : field.kind === "attribute" ? (
         <FieldEditor key={JSON.stringify(field)} levelId={levelId} field={field} />
       ) : (
-        // Observations get their editor with the Session form's settings.
-        <ErrorText>Observation fields can't be edited here yet.</ErrorText>
+        <ObservationEditor key={JSON.stringify(field)} levelId={levelId} field={field} />
       )}
     </Screen>
   );
