@@ -1,0 +1,364 @@
+import { createORPCClient, ORPCError } from "@orpc/client";
+import type { ContractRouterClient } from "@orpc/contract";
+import { type Contract, defaultVerdict, type Session, type SessionContext, type SessionSaveInput } from "@repo/shared";
+import { createTanstackQueryUtils } from "@orpc/tanstack-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { memoryStorage } from "./outbox";
+import { createQueryClient } from "./query-cache";
+import { openSync, sessionShown, sessionsShown, syncCounts } from "./sync";
+
+const wingspan = { id: "wingspan", name: "Wingspan" };
+
+// Query keys only depend on the procedure, so these match the app's.
+const orpc = createTanstackQueryUtils(createORPCClient<ContractRouterClient<Contract>>({ call: async () => undefined }));
+
+// A stand-in for the server behind the phone's oRPC client. It keeps Sessions
+// by their phone-generated id, as the real API does, so a replay overwrites
+// rather than duplicates. With the network off, every call fails the way
+// fetch does with no connection.
+function fakeServer() {
+  const sessions = new Map<string, Session>();
+  const calls: string[] = [];
+  const state = {
+    online: true,
+    reject: undefined as ((path: string, input: any) => Error | undefined) | undefined,
+    // The app is killed after the server applies the next call, before the reply arrives.
+    killAfterNextApply: false,
+  };
+  const handlers: Record<string, (input: any) => unknown> = {
+    "session.save": (input: SessionSaveInput) => {
+      const previous = sessions.get(input.id);
+      const saved: Session = {
+        id: input.id,
+        item: wingspan,
+        occurredOn: input.occurredOn,
+        occurredAt: input.occurredAt,
+        notes: input.notes,
+        usedItems: input.usedItemIds.map((id) => ({ id, name: id })),
+        participants: [],
+        revision: (previous?.revision ?? 0) + 1,
+      };
+      sessions.set(input.id, saved);
+      return saved;
+    },
+    "session.delete": (input: { id: string }) => {
+      sessions.delete(input.id);
+    },
+  };
+  const client: ContractRouterClient<Contract> = createORPCClient({
+    async call(path: readonly string[], input: unknown) {
+      const name = path.join(".");
+      if (!state.online) throw new TypeError("Network request failed");
+      const error = state.reject?.(name, input);
+      if (error) throw error;
+      calls.push(`${name} ${(input as { id: string }).id}`);
+      const result = handlers[name]?.(input);
+      if (state.killAfterNextApply) {
+        state.killAfterNextApply = false;
+        await new Promise(() => {});
+      }
+      return result;
+    },
+  });
+  return { client, sessions, calls, state };
+}
+
+// The phone's connection, as TanStack's onlineManager reports it.
+function fakeNetwork() {
+  const listeners = new Set<(online: boolean) => void>();
+  return {
+    subscribe(listener: (online: boolean) => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    set(online: boolean) {
+      for (const listener of listeners) listener(online);
+    },
+  };
+}
+
+// The Item's Level asks for nothing but the Verdict, and the Item has no
+// children: enough for a valid Session with no Participants.
+const context: SessionContext = {
+  childItemIds: [],
+  loggerId: "me",
+  level: { overallVerdict: defaultVerdict, sessionForm: { mode: "sameAsOverall" } },
+  fields: [],
+  attributes: {},
+  guestIds: [],
+};
+
+function saveInput(id: string, change: Partial<SessionSaveInput> = {}): SessionSaveInput {
+  return {
+    id,
+    itemId: wingspan.id,
+    occurredOn: "2026-12-19",
+    occurredAt: "19:30",
+    notes: "",
+    usedItemIds: [],
+    participants: [],
+    ...change,
+  };
+}
+
+// What the editor shows for a save before the server has it.
+function shownOf(save: SessionSaveInput, revision = 0): Session {
+  return {
+    id: save.id,
+    item: wingspan,
+    occurredOn: save.occurredOn,
+    occurredAt: save.occurredAt,
+    notes: save.notes,
+    usedItems: save.usedItemIds.map((id) => ({ id, name: id })),
+    participants: [],
+    revision,
+  };
+}
+
+const opened: { close(): void }[] = [];
+
+async function open(server: ReturnType<typeof fakeServer>, storage = memoryStorage(), network = fakeNetwork()) {
+  const queryClient = createQueryClient();
+  const sync = await openSync({
+    client: server.client,
+    storage,
+    queryClient,
+    network,
+    // Long enough that no test sees a retry it didn't ask for.
+    retry: { baseDelayMs: 60_000, maxDelayMs: 60_000 },
+  });
+  opened.push(sync);
+  return { sync, queryClient, network };
+}
+
+afterEach(() => {
+  for (const sync of opened.splice(0)) sync.close();
+});
+
+describe("Session sync", () => {
+  it("shows a Session logged with no connection at once in its Item's history, marked pending", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const { sync } = await open(server);
+
+    const save = saveInput("s1");
+    const result = await sync.saveSession(save, { shown: shownOf(save), context });
+
+    expect(result).toEqual({ success: true });
+    expect(sessionsShown(wingspan.id, [], sync.changes())).toEqual([{ ...shownOf(save), sync: "pending" }]);
+    expect(server.sessions.size).toBe(0);
+  });
+
+  it("rejects a Session that breaks the shared rules on the phone, without queuing it", async () => {
+    const server = fakeServer();
+    const { sync } = await open(server);
+
+    // A used Item that isn't a child, and the logger listed twice.
+    const save = saveInput("s1", {
+      usedItemIds: ["catan"],
+      participants: [
+        { id: "00000000-0000-4000-8000-000000000001", person: { type: "user", userId: "me" }, verdict: null, fields: {}, notes: "" },
+        { id: "00000000-0000-4000-8000-000000000002", person: { type: "user", userId: "me" }, verdict: null, fields: {}, notes: "" },
+      ],
+    });
+    const result = await sync.saveSession(save, { shown: shownOf(save), context });
+
+    expect(result).toEqual({
+      success: false,
+      issues: [
+        { kind: "usedItemNotChild", itemId: "catan" },
+        { kind: "participantRepeated", participantId: "00000000-0000-4000-8000-000000000002" },
+      ],
+    });
+    expect(sync.changes()).toEqual([]);
+    await sync.flush();
+    expect(server.calls).toEqual([]);
+  });
+
+  it("sends what was queued, in order, once the phone is back online, and keeps showing it after", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const { sync, queryClient, network } = await open(server);
+    // The history as last loaded, before going offline.
+    const historyKey = orpc.session.listForItem.queryKey({ input: { itemId: wingspan.id } });
+    queryClient.setQueryData(historyKey, []);
+
+    const first = saveInput("s1", { occurredOn: "2026-12-18" });
+    const second = saveInput("s2", { occurredOn: "2026-12-19" });
+    await sync.saveSession(first, { shown: shownOf(first), context });
+    await sync.saveSession(second, { shown: shownOf(second), context });
+    // A second edit of the first before reconnecting replaces the queued one.
+    const edited = { ...first, notes: "Rematch" };
+    await sync.saveSession(edited, { shown: shownOf(edited), context });
+    expect(sync.changes().map((c) => c.status)).toEqual(["pending", "pending"]);
+
+    server.state.online = true;
+    network.set(true);
+    await vi.waitFor(() => expect(sync.changes()).toEqual([]));
+
+    expect(server.calls).toEqual(["session.save s2", "session.save s1"]);
+    expect([...server.sessions.values()].map((s) => [s.id, s.notes])).toEqual([
+      ["s2", ""],
+      ["s1", "Rematch"],
+    ]);
+    // The history shows the server's Sessions, newest first, with no badge.
+    const history = sessionsShown(wingspan.id, queryClient.getQueryData(historyKey) ?? [], sync.changes());
+    expect(history.map((s) => [s.id, s.sync, s.revision])).toEqual([
+      ["s2", undefined, 1],
+      ["s1", undefined, 1],
+    ]);
+  });
+
+  it("edits and deletes a synced Session with no connection, showing each change at once", async () => {
+    const server = fakeServer();
+    const { sync, queryClient, network } = await open(server);
+    const historyKey = orpc.session.listForItem.queryKey({ input: { itemId: wingspan.id } });
+    const sessionKey = orpc.session.get.queryKey({ input: { id: "s1" } });
+    const logged = saveInput("s1");
+    const kept = saveInput("s2", { occurredOn: "2026-12-01" });
+    for (const save of [logged, kept]) await sync.saveSession(save, { shown: shownOf(save), context });
+    await vi.waitFor(() => expect(sync.changes()).toEqual([]));
+    queryClient.setQueryData(historyKey, [server.sessions.get("s1")!, server.sessions.get("s2")!]);
+    queryClient.setQueryData(sessionKey, server.sessions.get("s1"));
+
+    server.state.online = false;
+    const edited = { ...logged, notes: "Rematch" };
+    await sync.saveSession(edited, { shown: shownOf(edited, 1), context });
+    expect(sessionShown("s1", queryClient.getQueryData(sessionKey), sync.changes())).toEqual({
+      session: { ...shownOf(edited, 1), sync: "pending" },
+      deleted: false,
+    });
+
+    await sync.deleteSession("s1");
+    expect(sessionShown("s1", queryClient.getQueryData(sessionKey), sync.changes())).toEqual({
+      session: undefined,
+      deleted: true,
+    });
+    expect(sessionsShown(wingspan.id, queryClient.getQueryData(historyKey) ?? [], sync.changes()).map((s) => s.id)).toEqual(["s2"]);
+
+    server.state.online = true;
+    network.set(true);
+    await vi.waitFor(() => expect(sync.changes()).toEqual([]));
+    expect([...server.sessions.keys()]).toEqual(["s2"]);
+    expect(sessionShown("s1", queryClient.getQueryData(sessionKey), sync.changes()).session).toBeUndefined();
+    expect(sessionsShown(wingspan.id, queryClient.getQueryData(historyKey) ?? [], sync.changes()).map((s) => s.id)).toEqual(["s2"]);
+  });
+
+  it("keeps queued changes, and shows them as pending, after the app restarts", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const storage = memoryStorage();
+    const before = await open(server, storage);
+    const save = saveInput("s1");
+    await before.sync.saveSession(save, { shown: shownOf(save), context });
+    before.sync.close();
+
+    const after = await open(server, storage);
+
+    expect(sessionsShown(wingspan.id, [], after.sync.changes())).toEqual([{ ...shownOf(save), sync: "pending" }]);
+    server.state.online = true;
+    await after.sync.flush();
+    expect([...server.sessions.keys()]).toEqual(["s1"]);
+    expect(after.sync.changes()).toEqual([]);
+  });
+
+  it("finishes a sync the app was killed in the middle of, without logging anything twice", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const storage = memoryStorage();
+    const killed = await open(server, storage);
+    const first = saveInput("s1");
+    const second = saveInput("s2");
+    for (const save of [first, second]) await killed.sync.saveSession(save, { shown: shownOf(save), context });
+
+    server.state.online = true;
+    server.state.killAfterNextApply = true;
+    void killed.sync.flush();
+    await vi.waitFor(() => expect(server.calls).toEqual(["session.save s1"]));
+    killed.sync.close();
+
+    // Opening it again on launch sends what's left by itself.
+    const reopened = await open(server, storage);
+    await vi.waitFor(() => expect(reopened.sync.changes()).toEqual([]));
+
+    expect(server.calls).toEqual(["session.save s1", "session.save s1", "session.save s2"]);
+    expect([...server.sessions.keys()]).toEqual(["s1", "s2"]);
+    expect(reopened.sync.changes()).toEqual([]);
+  });
+
+  it("marks a change the server refuses as needing attention, and sends the rest", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const { sync } = await open(server);
+    const refused = saveInput("s1");
+    const fine = saveInput("s2");
+    for (const save of [refused, fine]) await sync.saveSession(save, { shown: shownOf(save), context });
+
+    server.state.online = true;
+    server.state.reject = (path, input) =>
+      path === "session.save" && input.id === "s1"
+        ? new ORPCError("NOT_FOUND", { defined: true, status: 404, message: "Item not found." })
+        : undefined;
+    await sync.flush();
+
+    expect(sync.changes()).toEqual([expect.objectContaining({ status: "needs-attention", reason: "Item not found." })]);
+    expect([...server.sessions.keys()]).toEqual(["s2"]);
+    expect(sessionsShown(wingspan.id, [], sync.changes())).toEqual([{ ...shownOf(refused), sync: "needs-attention" }]);
+  });
+
+  it("keeps a change pending while the server fails for a while", async () => {
+    const server = fakeServer();
+    const { sync } = await open(server);
+    server.state.reject = () => new ORPCError("SERVICE_UNAVAILABLE", { status: 503 });
+
+    const save = saveInput("s1");
+    await sync.saveSession(save, { shown: shownOf(save), context });
+    await sync.flush();
+
+    expect(sync.changes().map((c) => c.status)).toEqual(["pending"]);
+  });
+
+  it("places a waiting Session in each history it belongs to, newest first, untimed last within a day", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const { sync } = await open(server);
+    const withChild = { ...context, childItemIds: ["expansion"] };
+    const synced = (id: string, occurredOn: string, occurredAt: string | null): Session =>
+      shownOf(saveInput(id, { occurredOn, occurredAt }), 1);
+    const history = [synced("a", "2026-12-20", null), synced("b", "2026-12-19", "20:00"), synced("c", "2026-12-19", null)];
+
+    const used = saveInput("new", { occurredOn: "2026-12-19", occurredAt: "18:00", usedItemIds: ["expansion"] });
+    await sync.saveSession(used, { shown: shownOf(used), context: withChild });
+
+    expect(sessionsShown(wingspan.id, history, sync.changes()).map((s) => s.id)).toEqual(["a", "b", "new", "c"]);
+    expect(sessionsShown("expansion", [], sync.changes()).map((s) => s.id)).toEqual(["new"]);
+
+    // Editing it to leave the expansion out takes it out of the expansion's history.
+    const unused = { ...used, usedItemIds: [] };
+    await sync.saveSession(unused, { shown: shownOf(unused), context: withChild });
+    expect(sessionsShown("expansion", [], sync.changes())).toEqual([]);
+  });
+
+  it("counts the changes waiting to sync, and those needing attention", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const { sync } = await open(server);
+    expect(syncCounts(sync.changes())).toEqual({ waiting: 0, needsAttention: 0 });
+
+    const first = saveInput("s1");
+    const second = saveInput("s2");
+    for (const save of [first, second, { ...first, notes: "Again" }]) {
+      await sync.saveSession(save, { shown: shownOf(save), context });
+    }
+    await sync.deleteSession("s3");
+    // Two saves of s1 count once: only the latest is sent.
+    expect(syncCounts(sync.changes())).toEqual({ waiting: 3, needsAttention: 0 });
+
+    server.state.online = true;
+    server.state.reject = (path, input) =>
+      input.id === "s2" ? new ORPCError("NOT_FOUND", { defined: true, status: 404, message: "Item not found." }) : undefined;
+    await sync.flush();
+    expect(syncCounts(sync.changes())).toEqual({ waiting: 0, needsAttention: 1 });
+  });
+});
+

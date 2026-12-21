@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useRouter } from "expo-router";
+import { SyncStatus } from "@/components/sync";
 import { Button, CardList, EmptyText, ErrorText, ListRow, Loading, Section } from "@/components/ui";
 import { orpc, queryClient } from "@/lib/api";
 import { authClient } from "@/lib/auth-client";
@@ -22,6 +23,7 @@ export default function Collections() {
       header={
         <Section title="Your Collections">
           <Button title="New Collection" onPress={() => router.push("/collections/new")} />
+          <SyncStatus />
           <ErrorText>{collections.error ? "Couldn't load your Collections." : null}</ErrorText>
         </Section>
       }

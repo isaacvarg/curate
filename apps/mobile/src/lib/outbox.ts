@@ -113,9 +113,19 @@ export async function openOutbox<Input>({
   let { entries, nextId } = state;
   let writing = Promise.resolve();
   let running: Promise<void> | undefined;
+  // Set when flush is asked for during a run: a send failing then may have
+  // started before the connection came back, so it's tried again at once.
+  let flushAgain = false;
   let failures = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
+  const listeners = new Set<() => void>();
+
+  // Every change to the entries goes through here, so subscribers hear of it.
+  function setEntries(next: StoredEntry<Input>[]) {
+    entries = next;
+    for (const listener of listeners) listener();
+  }
 
   // Writes go out one at a time, so the last one stored is the latest state.
   function persist(): Promise<void> {
@@ -142,16 +152,20 @@ export async function openOutbox<Input>({
         await transport.send(entry.mutation);
       } catch (error) {
         if (error instanceof PermanentRejection) {
-          entries = entries.map((e) => (e.id === entry.id ? { ...e, rejection: error.message } : e));
+          setEntries(entries.map((e) => (e.id === entry.id ? { ...e, rejection: error.message } : e)));
           await persist();
           continue;
         }
         failures++;
+        if (flushAgain && !closed) {
+          flushAgain = false;
+          continue;
+        }
         scheduleRetry();
         return;
       }
       failures = 0;
-      entries = entries.filter((e) => e.id !== entry.id);
+      setEntries(entries.filter((e) => e.id !== entry.id));
       await persist();
     }
   }
@@ -160,11 +174,13 @@ export async function openOutbox<Input>({
   // scheduled retry happens at once instead. Resolves when nothing more can be
   // sent: the queue is empty, held or parked, or a retry is scheduled.
   function flush(): Promise<void> {
-    if (!running) {
+    if (running) flushAgain = true;
+    else {
       if (retryTimer) clearTimeout(retryTimer);
       retryTimer = undefined;
       running = run().finally(() => {
         running = undefined;
+        flushAgain = false;
       });
     }
     return running;
@@ -180,13 +196,21 @@ export async function openOutbox<Input>({
         mutation.kind === "session.save" &&
         e.mutation.kind === "session.save" &&
         e.mutation.recordId === mutation.recordId;
-      entries = [...entries.filter((e) => !superseded(e)), { id: nextId++, mutation }];
+      setEntries([...entries.filter((e) => !superseded(e)), { id: nextId++, mutation }]);
       await persist();
     },
     flush,
     // Everything not yet acknowledged, in queue order.
     entries(): readonly OutboxEntry<Input>[] {
       return withStatus(entries);
+    },
+    // Calls `listener` after every change to the entries: one queued, sent or
+    // parked. Returns a function that stops it.
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     // Stops retrying. Call it before dropping the outbox.
     close() {
