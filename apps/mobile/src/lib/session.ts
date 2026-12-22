@@ -6,7 +6,7 @@ import {
   type SessionSaveInput,
 } from "@repo/shared";
 import { formatIsoDate } from "./attribute";
-import { plural } from "./plural";
+import { countSessions } from "./plural";
 
 // A Session as the editor holds it: everything a save sends but its ids.
 export type SessionDraft = Omit<SessionSaveInput, "id" | "itemId">;
@@ -129,7 +129,7 @@ export function toSessionSave(
 
 export function describeSessionCount(count: number): string {
   if (count === 0) return "No Sessions yet";
-  return `${count} ${plural(count)("Session", "Sessions")}`;
+  return countSessions(count);
 }
 
 type Named = { id: string; name: string };

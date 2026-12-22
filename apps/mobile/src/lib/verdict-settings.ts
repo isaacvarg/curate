@@ -1,5 +1,5 @@
 import { type RatingScale, ratingScaleSchema } from "@repo/shared";
-import { plural } from "./plural";
+import { countSessions, plural } from "./plural";
 import { parseNumberField } from "./verdict";
 
 // A Verdict scale as typed into the Level settings form, before it's checked.
@@ -64,7 +64,7 @@ export function scaleLockedMessage(ratingCount: number): string {
 export function sessionFormLockedMessage(sessionCount: number): string {
   const pick = plural(sessionCount);
   return (
-    `${sessionCount} ${pick("Session", "Sessions")} at this Level already ${pick("has", "have")} values, ` +
+    `${countSessions(sessionCount)} at this Level already ${pick("has", "have")} values, ` +
     `so its Session form can't switch: they would be read on a different form. Clear them to unlock it.`
   );
 }

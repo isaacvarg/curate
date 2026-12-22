@@ -1,10 +1,8 @@
 // What the needs-attention screen says about a change the server refused:
 // what it writes, and what discarding it does.
 import type { GuestUpsertInput, Session } from "@repo/shared";
-import { plural } from "./plural";
+import { countSessions, plural } from "./plural";
 import type { Change, ItemCreation } from "./sync";
-
-const sessions = (n: number) => `${n} ${plural(n)("Session", "Sessions")}`;
 
 // What a change writes, as a row title. A Session save also gives the
 // Session as the phone shows it, for its date.
@@ -31,7 +29,7 @@ export function describeDiscard(change: Change, { discarded, edited }: { discard
   if (kind === "guest.upsert") {
     const { name } = (input as { guest: GuestUpsertInput }).guest;
     const parts = [`${name} won't be added.`];
-    if (edited.length > 0) parts.push(`The ${sessions(edited.length)} waiting on them will be saved without them.`);
+    if (edited.length > 0) parts.push(`The ${countSessions(edited.length)} waiting on them will be saved without them.`);
     return parts.join(" ");
   }
   if (kind === "item.create") {
@@ -41,8 +39,8 @@ export function describeDiscard(change: Change, { discarded, edited }: { discard
     const parts = [
       items > 0 ? `${name} won't be added, nor the ${items} ${plural(items)("Item", "Items")} under it.` : `${name} won't be added.`,
     ];
-    if (ofThem > 0) parts.push(`The ${sessions(ofThem)} of ${items > 0 ? "them" : "it"} will be discarded.`);
-    if (edited.length > 0) parts.push(`The ${sessions(edited.length)} that used it will be saved without it.`);
+    if (ofThem > 0) parts.push(`The ${countSessions(ofThem)} of ${items > 0 ? "them" : "it"} will be discarded.`);
+    if (edited.length > 0) parts.push(`The ${countSessions(edited.length)} that used it will be saved without it.`);
     return parts.join(" ");
   }
   if (kind === "session.save") {
