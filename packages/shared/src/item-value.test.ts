@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type ItemValueChild, type ItemValueInput, type ItemValueSession, itemValue } from "./item-value";
+import { childAverageShare, type ItemValueChild, type ItemValueInput, type ItemValueSession, itemValue } from "./item-value";
 import type { RatingScale } from "./rating-scale";
 
 const oneToFive: RatingScale = { kind: "numeric", min: 1, max: 5, step: 1 };
@@ -214,7 +214,7 @@ describe("itemValue, average of child Items", () => {
     expect(itemValue("childAverage", s1)).toEqual({ unit: 0.625, display: 6.25 });
   });
 
-  it("values Items at the deepest Level the default way: Overall Verdict, then Session average", () => {
+  it("counts a child with no children at its default value: Overall Verdict, then Session average", () => {
     // One Episode with an Overall Verdict (4: 0.75), one only watched in Sessions (my 2: 0.25).
     const s1 = season([episode({ overallVerdict: 4 }), episode({ sessions: [session([mine(2), theirs(5)])] })]);
 
@@ -234,7 +234,32 @@ describe("itemValue, average of child Items", () => {
     expect(itemValue("childAverage", season([], ownRatings))).toBeNull();
   });
 
-  it("takes children's values already worked out, as the server sends them for one Item", () => {
+  it("shows an Item with no children as unrated, whatever its own ratings", () => {
+    const ownRatings = { overallVerdict: 4, sessions: [session([mine(4)])] };
+
+    // At the deepest Level, where there can be none, and above it, where there are none yet.
+    expect(itemValue("childAverage", episode(ownRatings))).toBeNull();
+    expect(itemValue("childAverage", season([], ownRatings))).toBeNull();
+  });
+
+  it("counts a childless Item above the deepest Level at its default value too", () => {
+    // A Season with no Episodes yet, rated 10 on 0–10 (1), next to one averaging Episode 1 on 1–5 (0).
+    const show = item({ verdictScale: zeroToTen, children: [season([], { overallVerdict: 10 }), season([episode({ overallVerdict: 1 })])] });
+
+    expect(itemValue("childAverage", show)).toEqual({ unit: 0.5, display: 5 });
+  });
+
+  it("childAverageShare: what an Item counts for in its parent's average", () => {
+    // Childless: its default value, on its own scale. With children: their average.
+    expect(childAverageShare(episode({ overallVerdict: 4 }))).toEqual({ unit: 0.75, display: 4 });
+    expect(childAverageShare(episode())).toBeNull();
+    expect(childAverageShare(season([episode({ overallVerdict: 2 }), episode({ overallVerdict: 5 })], { overallVerdict: 0 }))).toEqual({
+      unit: 0.625,
+      display: 6.25,
+    });
+  });
+
+  it("takes children's shares already worked out, as the server sends them for one Item", () => {
     // 2 and 5 on 1–5 are 0.25 and 1; the unrated child is left out.
     const s1 = season([{ value: { unit: 0.25, display: 2 } }, { value: null }, { value: { unit: 1, display: 5 } }]);
 

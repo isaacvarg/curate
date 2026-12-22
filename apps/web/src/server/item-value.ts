@@ -1,4 +1,5 @@
 import {
+  childAverageShare,
   type ItemValue,
   type ItemValueInput,
   type ItemValueInputs,
@@ -49,7 +50,7 @@ export async function itemValueInputsOf(
     // Only the average of child Items reads them.
     children:
       source === "childAverage" && children !== null
-        ? childIdsOf(itemId).map((id) => ({ value: itemValue(source, inputOf(id)) }))
+        ? childIdsOf(itemId).map((id) => ({ value: childAverageShare(inputOf(id)) }))
         : null,
   };
 }

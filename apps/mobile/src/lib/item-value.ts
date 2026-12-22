@@ -83,6 +83,6 @@ export const itemValueSourceChoices: { value: ItemValueSource; label: string; de
   {
     value: "childAverage",
     label: "Average of child Items",
-    description: "The average of the child Items' values. Items at the deepest Level use your Overall Verdict, else Session average.",
+    description: "The average of the child Items' values. An Item with no children shows as unrated, but counts in its parent's average at your Overall Verdict, else Session average.",
   },
 ];

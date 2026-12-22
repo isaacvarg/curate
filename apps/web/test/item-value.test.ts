@@ -158,7 +158,7 @@ describe("Item value through the procedures, by source", () => {
     expect(await valueOf(client, wingspan.id)).toEqual({ unit: 0.5, display: 3 });
   });
 
-  it("childAverage: the average of the children's values, each child valued the default way at the deepest Level", async () => {
+  it("childAverage: the average of the children's values, each childless child counted at its default value but shown unrated", async () => {
     const { user, client, collection, expansionLevel, wingspan, european } = await boardGames();
     await client.level.updateVerdict({ id: expansionLevel.id, scale: moods });
     const oceania = await client.item.create({
@@ -178,7 +178,7 @@ describe("Item value through the procedures, by source", () => {
     await logSession(client, oceania.id, { participants: [me(user, "Fun")] });
 
     expect(await valueOf(client, wingspan.id)).toEqual({ unit: 0.75, display: 4 });
-    expect(await valueOf(client, european.id)).toEqual({ unit: 1, display: "Brilliant" });
+    expect(await valueOf(client, european.id)).toBeNull();
   });
 
   it("doesn't count Sessions where the Item was only used toward its Verdict-based value", async () => {
@@ -256,12 +256,13 @@ describe("item.search and item.list", () => {
     await client.collection.setItemValueSource({ id: collection.id, source: "childAverage" });
     await client.rating.setOverall({ itemId: european.id, verdict: 3 });
 
+    // The Expansion has no children, so it shows unrated; Wingspan counts it at 3.
     const searched = await client.item.search({ collectionId: collection.id, levelId: expansionLevel.id });
-    expect(searched.items.map((i) => i.value)).toEqual([{ unit: 0.5, display: 3 }]);
+    expect(searched.items.map((i) => i.value)).toEqual([null]);
     const listed = await client.item.list({ collectionId: collection.id });
-    expect(listed.map((i) => i.value)).toEqual([{ unit: 0.5, display: 3 }]);
+    expect(listed.map((i) => [i.id, i.value])).toEqual([[wingspan.id, { unit: 0.5, display: 3 }]]);
     const children = await client.item.list({ collectionId: collection.id, parentId: wingspan.id });
-    expect(children.map((i) => i.value)).toEqual([{ unit: 0.5, display: 3 }]);
+    expect(children.map((i) => i.value)).toEqual([null]);
   });
 });
 

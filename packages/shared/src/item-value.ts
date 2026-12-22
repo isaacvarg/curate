@@ -9,9 +9,10 @@ import { type RatingScale, ratingScaleSchema, type RatingValue, toUnitInterval }
 // - sessionAverage: the average of my own Session Verdicts.
 // - latestSession: my Verdict in the most recent Session I have one in.
 // - participantAverage: every Participant's Session Verdicts, Guests included.
-// - childAverage: the average of the child Items' values, worked out the
-//   same way. Items at the deepest Level have no children, so theirs is the
-//   default's.
+// - childAverage: the average of the child Items' values. An Item with no
+//   children shows as unrated, but counts at its default value in its
+//   parent's average (`childAverageShare`), so a Season's number still comes
+//   from its Episodes.
 export const itemValueSourceSchema = z.enum([
   "overallThenSessionAverage",
   "overall",
@@ -47,9 +48,10 @@ export type ItemValueInput = {
   children: ItemValueChild[] | null;
 };
 
-// A child Item: what its value is worked out from, or its value already
-// worked out the same way (null when unrated), as the server sends it with
-// one Item so the phone needn't have the whole subtree.
+// A child Item: what its value is worked out from, or what it counts for in
+// the average already worked out (`childAverageShare`, null when it counts
+// for nothing), as the server sends it with one Item so the phone needn't
+// have the whole subtree.
 export type ItemValueChild = ItemValueInput | { value: ItemValue | null };
 
 // `unit` is the 0–1 value (what sorting compares); `display` is the same value
@@ -112,14 +114,27 @@ function unitValue(source: ItemValueSource, item: ItemValueInput): number | null
   }
 }
 
-// The average of the children's values, each worked out the same way; the
-// unrated ones are left out. Items at the deepest Level, which can't have
-// children, are valued the default way instead.
+// What an Item counts for in its parent's average of child Items: the
+// average of its own children, or its default value when it has none (at the
+// deepest Level, or none yet). Null when it counts for nothing. Shown on the
+// Item's own Overall Verdict scale.
+export function childAverageShare(item: ItemValueInput): ItemValue | null {
+  const unit = shareOf(item);
+  return unit === null ? null : { unit, display: fromUnitInterval(item.verdictScale, unit) };
+}
+
+// The average of the children's shares, leaving out those that count for
+// nothing. An Item with no children is unrated: the only fallback is the
+// default's (spec #5), and it only applies where the Item is averaged as a child.
 function childAverage(item: ItemValueInput): number | null {
-  if (item.children === null) return unitValue(defaultItemValueSource, item);
+  if (item.children === null || item.children.length === 0) return null;
   return average(
-    item.children.map((child) => ("value" in child ? (child.value?.unit ?? null) : childAverage(child))).filter((unit) => unit !== null),
+    item.children.map((child) => ("value" in child ? (child.value?.unit ?? null) : shareOf(child))).filter((unit) => unit !== null),
   );
+}
+
+function shareOf(item: ItemValueInput): number | null {
+  return item.children === null || item.children.length === 0 ? unitValue(defaultItemValueSource, item) : childAverage(item);
 }
 
 function overall(item: ItemValueInput): number | null {

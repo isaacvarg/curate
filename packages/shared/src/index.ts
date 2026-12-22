@@ -99,6 +99,7 @@ export {
 } from "./rating-scale";
 export { defaultVerdict, type Verdict } from "./verdict";
 export {
+  childAverageShare,
   defaultItemValueSource,
   type ItemValue,
   type ItemValueChild,
