@@ -29,9 +29,15 @@ describe("errorMessage", () => {
     );
   });
 
-  it("blames the connection for anything that isn't a server error", () => {
+  it("blames the connection when the request never got an answer", () => {
     expect(errorMessage(new TypeError("Network request failed"), { fallback: "Couldn't add it." })).toBe(
       "Couldn't reach the server. Try again.",
+    );
+  });
+
+  it("doesn't blame the connection for a failure on the phone", () => {
+    expect(errorMessage(new Error("Something else went wrong"), { fallback: "Couldn't add it." })).toBe(
+      "Couldn't add it. Try again.",
     );
   });
 });
@@ -47,5 +53,9 @@ describe("rejectionKind", () => {
 
   it("treats a failed connection as transient", () => {
     expect(rejectionKind(new TypeError("Network request failed"))).toBe("transient");
+  });
+
+  it("treats a failure on the phone as permanent", () => {
+    expect(rejectionKind(new Error("Something else went wrong"))).toBe("permanent");
   });
 });

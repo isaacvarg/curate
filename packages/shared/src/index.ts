@@ -44,7 +44,7 @@ export {
   type GuestUpsertInput,
   guestUpsertInputSchema,
 } from "./api/guest";
-export { clientIdSchema, idConflict, type RejectionKind, rejectionKind } from "./api/offline";
+export { clientIdSchema, idConflict, isConnectionFailure, type RejectionKind, rejectionKind } from "./api/offline";
 export type { OverallRating, OverallVerdict, RatingFieldValues } from "./api/rating";
 export {
   type AttributeConfig,

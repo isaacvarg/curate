@@ -16,20 +16,45 @@ export const idConflict = {
 
 // How a failed call should be treated by whatever queued it:
 // - permanent: the server understood the request and refused it (invalid
-//   input, a broken rule, not found, forbidden, an id conflict). Sending it
-//   again gets the same answer, so it needs the User's attention.
+//   input, a broken rule, not found, forbidden, an id conflict), or the call
+//   failed on the phone for a reason no retry fixes. Sending it again gets the
+//   same answer, so it needs the User's attention.
 // - transient: the request may never have been judged (no connection, a
 //   server or gateway failure, rate limiting, a session that needs signing in
 //   again). Sending the same request later can succeed.
 export type RejectionKind = "permanent" | "transient";
 
-// Statuses that mean "not now" rather than "no".
+// Statuses that mean "not now" rather than "no":
+// - 401: the User's sign-in has lapsed. The change itself is fine and goes
+//   through once they sign in again, so it waits rather than needing them to
+//   fix it.
+// - 408: the server gave up waiting for the request before judging it.
+// - 429: rate limited.
 const transientStatuses = new Set([401, 408, 429]);
 
+// What fetch rejects with when the request never got an answer: a TypeError
+// whose message depends on the platform (React Native, browsers, Node), or an
+// abort or timeout.
+const connectionFailures = [
+  "Network request failed",
+  "Network request timed out",
+  "Failed to fetch",
+  "Load failed",
+  "NetworkError when attempting to fetch resource.",
+  "fetch failed",
+];
+
+// Whether a failed call never got an answer because the connection failed.
+export function isConnectionFailure(error: unknown): boolean {
+  if (error instanceof TypeError) return connectionFailures.includes(error.message);
+  return error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
+}
+
 export function rejectionKind(error: unknown): RejectionKind {
-  // No oRPC answer at all: the connection failed, the request timed out or
-  // was aborted, or a gateway answered with something that isn't one.
-  if (!(error instanceof ORPCError)) return "transient";
+  // No oRPC answer at all. Only a failed connection is worth sending again;
+  // anything else went wrong on the phone and would fail the same way every
+  // time, holding up everything queued behind it.
+  if (!(error instanceof ORPCError)) return isConnectionFailure(error) ? "transient" : "permanent";
   if (transientStatuses.has(error.status)) return "transient";
   // An error the contract defines is a deliberate refusal, whatever its HTTP
   // status: oRPC sends custom codes (INVALID_STRUCTURE...) as 500 unless the

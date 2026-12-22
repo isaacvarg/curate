@@ -90,12 +90,40 @@ describe("rejectionKind: permanent rejections", () => {
 
     expect(await rejectionOf(client.collection.list())).toBe("permanent");
   });
+
+  it.each([
+    ["a bug on the phone", new TypeError("Cannot read properties of undefined (reading 'id')")],
+    ["an unexpected error", new Error("Something else went wrong")],
+  ])("classes %s as permanent, so it can't hold up the queue for good", async (_, error) => {
+    const client = phoneClient(null, () => {
+      throw error;
+    });
+
+    expect(await rejectionOf(client.collection.list())).toBe("permanent");
+  });
 });
 
 describe("rejectionKind: transient rejections", () => {
   it("classes no connection as transient", async () => {
     const client = phoneClient(null, () => {
       throw new TypeError("Network request failed");
+    });
+
+    expect(await rejectionOf(client.collection.list())).toBe("transient");
+  });
+
+  it.each([
+    ["React Native's", new TypeError("Network request failed")],
+    ["React Native's timed out", new TypeError("Network request timed out")],
+    ["a browser's", new TypeError("Failed to fetch")],
+    ["Safari's", new TypeError("Load failed")],
+    ["Firefox's", new TypeError("NetworkError when attempting to fetch resource.")],
+    ["Node's", new TypeError("fetch failed")],
+    ["an aborted request", new DOMException("The operation was aborted.", "AbortError")],
+    ["a timed-out request", new DOMException("The operation timed out.", "TimeoutError")],
+  ])("classes %s connection failure as transient", async (_, error) => {
+    const client = phoneClient(null, () => {
+      throw error;
     });
 
     expect(await rejectionOf(client.collection.list())).toBe("transient");
