@@ -1,19 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { memoryStorage, type Mutation, openOutbox, PermanentRejection } from "./outbox";
+import { memoryStorage, type Mutation, type MutationKind, openOutbox, PermanentRejection } from "./outbox";
 
 type Input = { name?: string; guestIds?: string[] };
+type Body = { kind: MutationKind; input: Input };
 
 // A stand-in for the server: it applies each mutation by its phone-generated
 // id, the way the real API does, and can be told to fail.
 function fakeServer() {
   const records = new Map<string, Input>();
   const applied: string[] = [];
-  let failure: ((mutation: Mutation<Input>) => Error | undefined) | undefined;
+  let failure: ((mutation: Mutation<Body>) => Error | undefined) | undefined;
   let killAfterNextApply = false;
   const attempts: number[] = [];
 
   const transport = {
-    async send(mutation: Mutation<Input>) {
+    async send(mutation: Mutation<Body>) {
       attempts.push(Date.now());
       const error = failure?.(mutation);
       if (error) throw error;
@@ -34,7 +35,7 @@ function fakeServer() {
     records,
     applied,
     attempts,
-    failWith(rule: (mutation: Mutation<Input>) => Error | undefined) {
+    failWith(rule: (mutation: Mutation<Body>) => Error | undefined) {
       failure = rule;
     },
     recover() {
@@ -48,15 +49,15 @@ function fakeServer() {
 
 const offline = () => new TypeError("Network request failed");
 
-function saveSession(id: string, input: Input = {}): Mutation<Input> {
+function saveSession(id: string, input: Input = {}): Mutation<Body> {
   return { kind: "session.save", recordId: id, refs: input.guestIds, input };
 }
 
-function upsertGuest(id: string, name: string): Mutation<Input> {
+function upsertGuest(id: string, name: string): Mutation<Body> {
   return { kind: "guest.upsert", recordId: id, input: { name } };
 }
 
-function createItem(id: string, name: string): Mutation<Input> {
+function createItem(id: string, name: string): Mutation<Body> {
   return { kind: "item.create", recordId: id, input: { name } };
 }
 

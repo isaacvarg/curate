@@ -6,7 +6,7 @@ import { describeWhen } from "@/components/sessions";
 import { useSync, useSyncChanges } from "@/components/sync";
 import { Button, Card, EmptyText, ErrorText, Hint, Label, Loading, Screen, Text } from "@/components/ui";
 import { describeChange, describeDiscard } from "@/lib/needs-attention";
-import { type Change, discardEffects, existingGuestOf, type ItemCreation, type Sync, waitingOn } from "@/lib/sync";
+import { type Change, discardEffects, existingGuestOf, type Sync, waitingOn } from "@/lib/sync";
 import { spacing } from "@/theme";
 
 // The changes the server refused for good, each with its reason and the
@@ -75,8 +75,10 @@ function RefusedChange({ sync, change, changes }: { sync: Sync; change: Change; 
           />
         ) : (
           <View style={{ gap: spacing.sm }}>
-            {change.mutation.kind === "guest.upsert" || change.mutation.kind === "item.create" ? (
-              <Rename sync={sync} change={change} />
+            {change.mutation.kind === "guest.upsert" ? (
+              <Rename sync={sync} change={change} name={change.mutation.input.guest.name} />
+            ) : change.mutation.kind === "item.create" ? (
+              <Rename sync={sync} change={change} name={change.mutation.input.create.name} />
             ) : null}
             {existingGuestOf(change) ? (
               <Button
@@ -102,9 +104,7 @@ function RefusedChange({ sync, change, changes }: { sync: Sync; change: Change; 
 }
 
 // A new Guest's or Item's name, to send again under another one.
-function Rename({ sync, change }: { sync: Sync; change: Change }) {
-  const input = change.mutation.input as ItemCreation | { guest: { name: string } };
-  const name = "guest" in input ? input.guest.name : input.create.name;
+function Rename({ sync, change, name }: { sync: Sync; change: Change; name: string }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

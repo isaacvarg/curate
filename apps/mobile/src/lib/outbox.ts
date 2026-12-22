@@ -10,23 +10,28 @@
 
 export type MutationKind = "session.save" | "session.delete" | "guest.upsert" | "item.create";
 
-export interface Mutation<Input = unknown> {
+// What a mutation does: its kind, and the input the transport sends for it.
+// Give a union of these, one per kind, so code that checks `kind` knows the
+// input's type.
+export interface MutationBody {
   kind: MutationKind;
+  input: unknown;
+}
+
+export type Mutation<Body extends MutationBody = MutationBody> = Body & {
   // The phone-generated id of the record this writes (the Session, Guest or Item).
   recordId: string;
   // Ids of other records this needs to exist, such as a Session's new Guests
   // and Item. It waits behind any queued write of them, and is held if one is parked.
   refs?: readonly string[];
-  // What the transport sends.
-  input: Input;
-}
+};
 
 // Sends one mutation and resolves once the server has acknowledged it. It
 // rejects with a PermanentRejection when the server refused it for good
 // (validation, not found, forbidden); any other rejection counts as transient
 // (network, 5xx, rate limit) and is retried.
-export interface Transport<Input = unknown> {
-  send(mutation: Mutation<Input>): Promise<void>;
+export interface Transport<Body extends MutationBody = MutationBody> {
+  send(mutation: Mutation<Body>): Promise<void>;
 }
 
 // Where the outbox keeps its state, as one string.
@@ -57,24 +62,24 @@ export class PermanentRejection extends Error {
 // `reason`. held: waiting on a record that a parked entry writes.
 export type EntryStatus = "pending" | "held" | "needs-attention";
 
-export interface OutboxEntry<Input = unknown> {
+export interface OutboxEntry<Body extends MutationBody = MutationBody> {
   id: number;
-  mutation: Mutation<Input>;
+  mutation: Mutation<Body>;
   status: EntryStatus;
   reason?: string;
   details?: RejectionDetails;
 }
 
-interface StoredEntry<Input> {
+interface StoredEntry<Body extends MutationBody> {
   id: number;
-  mutation: Mutation<Input>;
+  mutation: Mutation<Body>;
   rejection?: string;
   details?: RejectionDetails;
 }
 
 // Each entry's status, in queue order. An entry is held when a record it
 // writes or refers to is written by an earlier parked or held entry.
-function withStatus<Input>(entries: readonly StoredEntry<Input>[]): OutboxEntry<Input>[] {
+function withStatus<Body extends MutationBody>(entries: readonly StoredEntry<Body>[]): OutboxEntry<Body>[] {
   const blocked = new Set<string>();
   return entries.map(({ id, mutation, rejection, details }) => {
     if (rejection !== undefined) {
@@ -113,22 +118,22 @@ export interface RetryPolicy {
 
 const defaultRetry: RetryPolicy = { baseDelayMs: 1000, maxDelayMs: 5 * 60_000 };
 
-interface StoredState<Input> {
+interface StoredState<Body extends MutationBody> {
   nextId: number;
-  entries: StoredEntry<Input>[];
+  entries: StoredEntry<Body>[];
 }
 
-export async function openOutbox<Input>({
+export async function openOutbox<Body extends MutationBody>({
   transport,
   storage,
   retry = defaultRetry,
 }: {
-  transport: Transport<Input>;
+  transport: Transport<Body>;
   storage: OutboxStorage;
   retry?: RetryPolicy;
 }) {
   const stored = await storage.read();
-  const state: StoredState<Input> = stored ? JSON.parse(stored) : { nextId: 1, entries: [] };
+  const state: StoredState<Body> = stored ? JSON.parse(stored) : { nextId: 1, entries: [] };
   let { entries, nextId } = state;
   let writing = Promise.resolve();
   let running: Promise<void> | undefined;
@@ -141,14 +146,14 @@ export async function openOutbox<Input>({
   const listeners = new Set<() => void>();
 
   // Every change to the entries goes through here, so subscribers hear of it.
-  function setEntries(next: StoredEntry<Input>[]) {
+  function setEntries(next: StoredEntry<Body>[]) {
     entries = next;
     for (const listener of listeners) listener();
   }
 
   // Writes go out one at a time, so the last one stored is the latest state.
   function persist(): Promise<void> {
-    const value = JSON.stringify({ nextId, entries } satisfies StoredState<Input>);
+    const value = JSON.stringify({ nextId, entries } satisfies StoredState<Body>);
     const write = () => storage.write(value);
     writing = writing.then(write, write);
     return writing;
@@ -208,11 +213,11 @@ export async function openOutbox<Input>({
 
   return {
     // Adds a mutation and resolves once it is stored. It doesn't send it: call flush.
-    async enqueue(mutation: Mutation<Input>) {
+    async enqueue(mutation: Mutation<Body>) {
       // A Session save replaces the whole Session, so it supersedes any earlier
       // save of it not yet acknowledged. It goes last, behind whatever the new
       // version refers to.
-      const superseded = (e: StoredEntry<Input>) =>
+      const superseded = (e: StoredEntry<Body>) =>
         mutation.kind === "session.save" &&
         e.mutation.kind === "session.save" &&
         e.mutation.recordId === mutation.recordId;
@@ -229,7 +234,7 @@ export async function openOutbox<Input>({
       replace = [],
     }: {
       discard?: readonly number[];
-      replace?: readonly { id: number; mutation: Mutation<Input> }[];
+      replace?: readonly { id: number; mutation: Mutation<Body> }[];
     }) {
       const gone = new Set(discard);
       const edits = new Map(replace.map((r) => [r.id, r.mutation]));
@@ -243,7 +248,7 @@ export async function openOutbox<Input>({
       await persist();
     },
     // Everything not yet acknowledged, in queue order.
-    entries(): readonly OutboxEntry<Input>[] {
+    entries(): readonly OutboxEntry<Body>[] {
       return withStatus(entries);
     },
     // Calls `listener` after every change to the entries: one queued, sent or

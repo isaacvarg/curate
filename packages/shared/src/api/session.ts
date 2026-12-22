@@ -20,8 +20,10 @@ export const participantPersonInputSchema = z.discriminatedUnion("type", [
 
 export type ParticipantPersonInput = z.infer<typeof participantPersonInputSchema>;
 
-// The id of the User or Guest a Participant is.
-export function participantPersonId(person: ParticipantPersonInput): string {
+// The id of the User or Guest a Participant is, from either shape: as sent
+// in a save (`userId` or `guestId`) or as read back (`id`).
+export function participantPersonId(person: ParticipantPersonInput | ParticipantPerson): string {
+  if ("id" in person) return person.id;
   return person.type === "user" ? person.userId : person.guestId;
 }
 

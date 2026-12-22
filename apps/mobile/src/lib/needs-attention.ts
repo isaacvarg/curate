@@ -1,21 +1,21 @@
 // What the needs-attention screen says about a change the server refused:
 // what it writes, and what discarding it does.
-import type { GuestUpsertInput, Session } from "@repo/shared";
+import type { Session } from "@repo/shared";
 import { countSessions, plural } from "./plural";
-import type { Change, ItemCreation } from "./sync";
+import type { Change } from "./sync";
 
 // What a change writes, as a row title. A Session save also gives the
 // Session as the phone shows it, for its date.
 export function describeChange(change: Change): { title: string; subtitle?: string; session?: Session } {
   const { kind, input } = change.mutation;
-  if (kind === "guest.upsert") return { title: `New Guest ${(input as { guest: GuestUpsertInput }).guest.name}` };
+  if (kind === "guest.upsert") return { title: `New Guest ${input.guest.name}` };
   if (kind === "item.create") {
-    const { create, breadcrumb } = input as ItemCreation;
+    const { create, breadcrumb } = input;
     const title = `New Item ${create.name}`;
     return breadcrumb.length > 0 ? { title, subtitle: `In ${breadcrumb.map((b) => b.name).join(" › ")}` } : { title };
   }
   if (kind === "session.save") {
-    const { shown } = input as { shown: Session };
+    const { shown } = input;
     const what = isNew(shown) ? "New Session of" : "Changes to a Session of";
     return { title: `${what} ${shown.item.name}`, session: shown };
   }
@@ -27,13 +27,13 @@ export function describeChange(change: Change): { title: string; subtitle?: stri
 export function describeDiscard(change: Change, { discarded, edited }: { discarded: readonly Change[]; edited: readonly Change[] }): string {
   const { kind, input } = change.mutation;
   if (kind === "guest.upsert") {
-    const { name } = (input as { guest: GuestUpsertInput }).guest;
+    const { name } = input.guest;
     const parts = [`${name} won't be added.`];
     if (edited.length > 0) parts.push(`The ${countSessions(edited.length)} waiting on them will be saved without them.`);
     return parts.join(" ");
   }
   if (kind === "item.create") {
-    const { name } = (input as ItemCreation).create;
+    const { name } = input.create;
     const items = discarded.filter((c) => c.mutation.kind === "item.create").length;
     const ofThem = discarded.filter((c) => c.mutation.kind === "session.save").length;
     const parts = [
@@ -44,7 +44,7 @@ export function describeDiscard(change: Change, { discarded, edited }: { discard
     return parts.join(" ");
   }
   if (kind === "session.save") {
-    return isNew((input as { shown: Session }).shown)
+    return isNew(input.shown)
       ? "This Session won't be logged."
       : "Your changes to this Session will be lost. It stays as it was last synced.";
   }

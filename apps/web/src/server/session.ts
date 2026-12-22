@@ -101,7 +101,7 @@ function toSession(row: SessionRow): Session {
 // A Participant as the save would store it: one comparable form for both the
 // incoming save and the stored row. Values are keyed in Field id order.
 function participantState(p: SessionParticipantInput | SessionParticipant) {
-  const personId = "id" in p.person ? p.person.id : participantPersonId(p.person);
+  const personId = participantPersonId(p.person);
   const fields = Object.keys(p.fields)
     .sort()
     .map((fieldId) => [fieldId, p.fields[fieldId]]);

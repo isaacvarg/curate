@@ -4,15 +4,18 @@ import { describeChange, describeDiscard } from "./needs-attention";
 import type { Change, SyncInput } from "./sync";
 
 let nextId = 1;
-function change(kind: Change["mutation"]["kind"], recordId: string, input: SyncInput): Change {
-  return { id: nextId++, mutation: { kind, recordId, input }, status: "needs-attention", reason: "Refused." };
+function change(recordId: string, write: SyncInput): Change {
+  return { id: nextId++, mutation: { ...write, recordId }, status: "needs-attention", reason: "Refused." };
 }
 
-const guest = (name: string) => change("guest.upsert", "g1", { guest: { id: "g1", name } });
+const guest = (name: string) => change("g1", { kind: "guest.upsert", input: { guest: { id: "g1", name } } });
 const item = (name: string, parents: string[] = []) =>
-  change("item.create", name, {
-    create: { id: name, collectionId: "c", levelId: "l", name },
-    breadcrumb: parents.map((p) => ({ id: p, name: p, levelId: "l" })),
+  change(name, {
+    kind: "item.create",
+    input: {
+      create: { id: name, collectionId: "c", levelId: "l", name },
+      breadcrumb: parents.map((p) => ({ id: p, name: p, levelId: "l" })),
+    },
   });
 function session(id: string, revision = 0): Change {
   const shown: Session = {
@@ -27,7 +30,7 @@ function session(id: string, revision = 0): Change {
     loggedAt: "2026-12-19T20:00:00.000Z",
   };
   const save = { id, itemId: "wingspan", occurredOn: "2026-12-19", occurredAt: null, notes: "", usedItemIds: [], participants: [] };
-  return change("session.save", id, { save, shown });
+  return change(id, { kind: "session.save", input: { save, shown } });
 }
 
 describe("describeChange", () => {
@@ -40,7 +43,7 @@ describe("describeChange", () => {
     expect(describeChange(item("Beers"))).toEqual({ title: "New Item Beers" });
     expect(describeChange(session("s1"))).toEqual({ title: "New Session of Wingspan", session: expect.anything() });
     expect(describeChange(session("s1", 2))).toEqual({ title: "Changes to a Session of Wingspan", session: expect.anything() });
-    expect(describeChange(change("session.delete", "s1", { id: "s1" }))).toEqual({ title: "Deleting a Session" });
+    expect(describeChange(change("s1", { kind: "session.delete", input: { id: "s1" } }))).toEqual({ title: "Deleting a Session" });
   });
 });
 
@@ -69,7 +72,7 @@ describe("describeDiscard", () => {
     expect(describeDiscard(session("s1", 3), { discarded: [], edited: [] })).toBe(
       "Your changes to this Session will be lost. It stays as it was last synced.",
     );
-    expect(describeDiscard(change("session.delete", "s1", { id: "s1" }), { discarded: [], edited: [] })).toBe(
+    expect(describeDiscard(change("s1", { kind: "session.delete", input: { id: "s1" } }), { discarded: [], edited: [] })).toBe(
       "The Session won't be deleted.",
     );
   });
