@@ -5,11 +5,13 @@ import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
 import { ConfirmDelete, RenameField } from "@/components/manage";
+import { useSyncChanges } from "@/components/sync";
 import { Button, Card, ErrorText, Hint, ListRow, Loading, Screen, Section, Text, TextField } from "@/components/ui";
 import { orpc, queryClient } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { describeGuestDelete, describeGuestMerge, matchingGuests } from "@/lib/guest";
 import { isUnavailableOffline } from "@/lib/query-cache";
+import { guestsShown } from "@/lib/sync";
 import { spacing } from "@/theme";
 
 // How many Guests to merge into show at once; typing narrows the rest down.
@@ -29,6 +31,21 @@ export default function EditGuest() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const guests = useQuery(orpc.guest.list.queryOptions());
   const guest = guests.data?.find((g) => g.id === id);
+  // A Guest added on the phone can be changed once the server has them.
+  const waiting = guestsShown([], useSyncChanges()).find((g) => g.id === id);
+
+  if (waiting && !guest) {
+    return (
+      <Screen>
+        <Stack.Screen options={{ title: waiting.name }} />
+        <Hint>
+          {waiting.sync === "needs-attention"
+            ? "The server refused this new Guest. Fix it in Needs attention."
+            : "This Guest hasn't synced yet. You can rename, merge or delete them once they have."}
+        </Hint>
+      </Screen>
+    );
+  }
 
   if (guests.error && !guests.data) {
     return (
