@@ -8,6 +8,7 @@ import {
 } from "@repo/shared";
 import type { Prisma } from "@/generated/prisma/client";
 import { toLevel } from "./level";
+import { verdictOf } from "./rating";
 import { fromDateColumn, fromTimeColumn } from "./session";
 
 type Db = Prisma.TransactionClient;
@@ -63,8 +64,7 @@ export async function itemValuesOf(
     where: { itemId: { in: ids }, userId: viewerId },
     select: { itemId: true, verdictNumber: true, verdictLabel: true },
   })) {
-    // At most one column is set (overall_rating_verdict_check).
-    overall.set(row.itemId, row.verdictLabel ?? row.verdictNumber);
+    overall.set(row.itemId, verdictOf(row));
   }
 
   const sessions = new Map<string, ItemValueSession[]>();
@@ -93,8 +93,8 @@ export async function itemValuesOf(
         loggedAt: row.createdAt.toISOString(),
         verdicts: row.participants.map((p) => ({
           mine: p.userId === viewerId,
-          // Exactly one is set: only Participants with a Verdict are read.
-          verdict: (p.verdictLabel ?? p.verdictNumber) as RatingValue,
+          // Only Participants with a Verdict are read.
+          verdict: verdictOf(p) as RatingValue,
         })),
       });
       sessions.set(row.itemId, list);

@@ -22,7 +22,7 @@ import { authed } from "./orpc";
 import { attributeValuesOf, expressionLevelOf, type FieldRow, toField } from "./field";
 import { itemValuesOf } from "./item-value";
 import { lockCollection, lockLevelForValueWrite, overallVerdictScaleOf } from "./level";
-import { ownOverallRating, ownOverallRatingSelect, ownOverallVerdict, ownOverallVerdictSelect } from "./rating";
+import { ownOverallRating, ownOverallRatingSelect, ownOverallVerdict, ownOverallVerdictSelect, verdictOf } from "./rating";
 import { noSessions, sessionStatsOf } from "./session";
 
 const itemSummarySelect = { id: true, name: true, levelId: true, parentId: true } as const;
@@ -130,7 +130,7 @@ async function searchItems(
     const values: ItemValues = {
       attributes: Object.fromEntries(row.attributeValues.map((v) => [v.fieldId, v.value as FieldValue])),
       ratings: Object.fromEntries((own?.values ?? []).map((v) => [v.fieldId, (v.valueLabel ?? v.valueNumber) as RatingValue])),
-      ...((own?.verdictLabel ?? own?.verdictNumber) != null ? { verdict: (own?.verdictLabel ?? own?.verdictNumber) as RatingValue } : {}),
+      ...(own && verdictOf(own) !== null ? { verdict: verdictOf(own) as RatingValue } : {}),
       ...(value !== null ? { itemValue: value.display } : {}),
     };
     // A value in a hidden field is as good as not entered.

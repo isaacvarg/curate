@@ -33,8 +33,10 @@ export function ownOverallRatingSelect(userId: string) {
 type StoredVerdict = { verdictNumber: number | null; verdictLabel: string | null };
 type StoredValue = { fieldId: string; valueNumber: number | null; valueLabel: string | null };
 
-// The raw stored Verdict; at most one column is set (overall_rating_verdict_check).
-function verdictOf(row: StoredVerdict): RatingValue | null {
+// A stored Verdict (an Overall Rating's or a Participant's), or null for none.
+// At most one column is set (overall_rating_verdict_check,
+// session_participant_verdict_check).
+export function verdictOf(row: StoredVerdict): RatingValue | null {
   return row.verdictLabel ?? row.verdictNumber;
 }
 

@@ -15,6 +15,7 @@ import { prisma } from "./db";
 import { attributeValuesOf, expressionLevelOf } from "./field";
 import { lockLevelForValueWrite, toLevel } from "./level";
 import { authed } from "./orpc";
+import { verdictOf } from "./rating";
 
 type Db = Prisma.TransactionClient;
 
@@ -59,8 +60,7 @@ function toParticipant(row: ParticipantRow): SessionParticipant {
   return {
     id: row.id,
     person: toPerson(row),
-    // At most one is set (session_participant_verdict_check).
-    verdict: row.verdictLabel ?? row.verdictNumber,
+    verdict: verdictOf(row),
     fields: Object.fromEntries(row.values.map((v) => [v.fieldId, v.value as SessionParticipant["fields"][string]])),
     notes: row.notes,
   };
