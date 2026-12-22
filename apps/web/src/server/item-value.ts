@@ -1,4 +1,11 @@
-import { type ItemValue, type ItemValueInput, type ItemValueSession, itemValue, type RatingValue } from "@repo/shared";
+import {
+  type ItemValue,
+  type ItemValueInput,
+  type ItemValueSession,
+  itemValue,
+  type RatingValue,
+  sessionVerdictOf,
+} from "@repo/shared";
 import type { Prisma } from "@/generated/prisma/client";
 import { toLevel } from "./level";
 import { fromDateColumn, fromTimeColumn } from "./session";
@@ -100,7 +107,7 @@ export async function itemValuesOf(
     if (!level) throw new Error(`Item ${id} is at a Level outside its Collection.`);
     return {
       verdictScale: level.overallVerdict.scale,
-      sessionVerdictScale: level.sessionForm.mode === "own" ? level.sessionForm.verdict.scale : level.overallVerdict.scale,
+      sessionVerdictScale: sessionVerdictOf(level).scale,
       overallVerdict: overall.get(id) ?? null,
       sessions: sessions.get(id) ?? [],
       children: node.levelId === deepestLevelId ? null : node.childIds.map(inputOf),

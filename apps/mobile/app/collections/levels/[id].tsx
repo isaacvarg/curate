@@ -1,5 +1,5 @@
 import { isDefinedError, ORPCError } from "@orpc/client";
-import { type Level, sameRatingScale, type SessionFormMode, type Verdict } from "@repo/shared";
+import { type Level, sameRatingScale, type SessionFormMode, sessionVerdictOf, type Verdict } from "@repo/shared";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
@@ -128,8 +128,7 @@ function LevelRow({ level, collectionId }: { level: Level; collectionId: string 
 // refused by the server with SCALE_LOCKED once ratings on it exist. Starts
 // from the saved Verdict; LevelRow's key resets it after a save.
 function VerdictSettings({ level, verdict }: { level: Level; verdict: "overall" | "session" }) {
-  const saved: Verdict =
-    verdict === "session" && level.sessionForm.mode === "own" ? level.sessionForm.verdict : level.overallVerdict;
+  const saved: Verdict = verdict === "session" ? sessionVerdictOf(level) : level.overallVerdict;
   const [name, setName] = useState(saved.name);
   const [draft, setDraft] = useState<ScaleDraft>(() => toScaleDraft(saved.scale));
   const update = useMutation({

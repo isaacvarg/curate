@@ -20,6 +20,12 @@ export const sessionFormSchema = z.discriminatedUnion("mode", [
 
 export type SessionForm = z.infer<typeof sessionFormSchema>;
 
+// The Verdict each Participant of a Session at the Level is asked: the Session
+// Verdict in "own" mode, else the Overall Verdict.
+export function sessionVerdictOf(level: { overallVerdict: Verdict; sessionForm: SessionForm }): Verdict {
+  return level.sessionForm.mode === "own" ? level.sessionForm.verdict : level.overallVerdict;
+}
+
 // What a Session at a Level asks each Participant, before conditions: the
 // Verdict and Rating fields its mode gives, and every Observation, each list in
 // the Level's Field order. Conditions then hide some of them per Item
@@ -31,7 +37,7 @@ export function sessionFormFields(
 ): { verdict: Verdict; ratingFields: RatingField[]; observations: ObservationField[] } {
   const own = level.sessionForm.mode === "own";
   return {
-    verdict: level.sessionForm.mode === "own" ? level.sessionForm.verdict : level.overallVerdict,
+    verdict: sessionVerdictOf(level),
     ratingFields: ratingFieldsOn(fields, own ? "session" : "overall"),
     observations: fields.filter((f): f is ObservationField => f.kind === "observation"),
   };

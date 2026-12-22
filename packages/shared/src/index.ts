@@ -114,6 +114,7 @@ export {
   type SessionFormMode,
   sessionFormModeSchema,
   sessionFormSchema,
+  sessionVerdictOf,
 } from "./session-form";
 export {
   compareSessions,
