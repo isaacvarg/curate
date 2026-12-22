@@ -77,7 +77,7 @@ Haptics only confirm something: DESIGN.md's light tick on each Verdict step and 
 
 Every screen that loads data shows four states.
 
-- **Loading:** `<Loading>`, a muted spinner.
+- **Loading:** `<Loading>`, a muted spinner. With `offline` (from `isUnavailableOffline`), it says instead that this can't load yet: the phone is offline and hasn't opened it before, so it loads once back online.
 - **Error:** `<ErrorText>`, ink text with an alert icon, announced to screen readers. If a refetch fails while cached data is showing, the error appears above the data.
 - **Empty:** `<EmptyText>`, muted and plain ("No Collections yet.").
 - **Content.**
@@ -101,11 +101,11 @@ Every screen that loads data shows four states.
 | `NumberInput` | A number with an optional unit | `number` type style |
 | `Screen`, `Section`, `Label`, `Hint` | Screen body, italic serif section heads, small-caps labels, muted guidance | `section-italic`, `label-caps`, `meta` |
 | `Card` | A group that acts as a unit | `card` |
-| `ListRow`, `CardList` | Navigable rows joined into one card, virtualised | 60pt rows, chevron |
+| `ListRow`, `CardList` | Navigable rows joined into one card, virtualised. A row's `badge` is a short sync status under its title ("Not yet synced") | 60pt rows, chevron, `sync-status-badge` |
 | `SingleChoice`, `MultipleChoice` | Chips in a two-column grid. Multiple shows `+` and `✓` | `choice-chip`, `choice-chip-selected-*` |
 | `SegmentedControl` | Two or three short options, such as *all of* / *any of*, or Numbers / Labels | `match-toggle`, `match-toggle-selected` |
 | `Toggle` | A yes/no setting row with the platform switch | ink track |
-| `DateInput` | A date: Android's dialog, or iOS's inline calendar under the field | `condition-picker`-style well |
+| `DateInput` | A date: Android's dialog, or iOS's inline calendar under the field. `mode="time"` picks a time of day instead, with iOS's spinner | `condition-picker`-style well |
 | `Loading`, `ErrorText`, `EmptyText` | The non-content states | |
 
 Promote a view into `ui/` once two screens use it and it has a nameable role. Until then it stays with its screen.
