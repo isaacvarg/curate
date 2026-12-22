@@ -109,6 +109,47 @@ export async function lockLevelForValueWrite(tx: Prisma.TransactionClient, level
   await lockLevelVerdict(tx, levelId, "share");
 }
 
+// Finds the caller's Level and locks its row for update, as before any change
+// to its Verdicts or Session form: writers of ratings (rating.setOverall,
+// session.save) take a share lock on the same row before reading the scale,
+// so no rating can land between a count and the change. Null when it's
+// missing or the caller isn't a member.
+async function findAndLockLevel(tx: Prisma.TransactionClient, id: string, userId: string) {
+  const found = await findMemberLevel(tx, id, userId);
+  if (!found) return null;
+  await lockLevelVerdict(tx, found.id, "update");
+  return tx.level.findUniqueOrThrow({ where: { id: found.id } });
+}
+
+// Renames one of a locked Level's Verdicts and changes its scale. Resending
+// the current scale (say, alongside a rename) isn't a change; a change is
+// refused once anything is rated on the scale (`ratingCount`), since it would
+// reinterpret those ratings. `columns` says where that Verdict is stored.
+async function saveVerdict(
+  tx: Prisma.TransactionClient,
+  levelId: string,
+  input: { name?: string; scale?: RatingScale },
+  {
+    currentScale,
+    ratingCount,
+    columns,
+    scaleLocked,
+  }: {
+    currentScale: RatingScale;
+    ratingCount: () => Promise<number>;
+    columns: (name: string | undefined, scale: RatingScale | undefined) => Prisma.LevelUpdateInput;
+    scaleLocked: (ratingCount: number) => Error;
+  },
+): Promise<Level> {
+  const scaleChanges = input.scale !== undefined && !sameRatingScale(currentScale, input.scale);
+  if (scaleChanges) {
+    const count = await ratingCount();
+    if (count > 0) throw scaleLocked(count);
+  }
+  const row = await tx.level.update({ where: { id: levelId }, data: columns(input.name, scaleChanges ? input.scale : undefined) });
+  return toLevel(row);
+}
+
 export const level = {
   rename: authed.level.rename.handler(async ({ input, context, errors }) => {
     const found = await findMemberLevel(prisma, input.id, context.user.id);
@@ -118,57 +159,43 @@ export const level = {
 
   updateVerdict: authed.level.updateVerdict.handler(async ({ input, context, errors }) => {
     return prisma.$transaction(async (tx) => {
-      const found = await findMemberLevel(tx, input.id, context.user.id);
+      const found = await findAndLockLevel(tx, input.id, context.user.id);
       if (!found) throw errors.NOT_FOUND();
-      // rating.setOverall takes a share lock on the same row before reading
-      // the scale, so no rating can land between this count and the update.
-      await lockLevelVerdict(tx, found.id, "update");
-      const current = await tx.level.findUniqueOrThrow({
-        where: { id: found.id },
-        select: { overallVerdictScale: true, sessionFormMode: true },
-      });
-      // Resending the current scale (say, alongside a rename) isn't a change.
-      const currentScale = overallVerdictScaleOf(current);
-      const scaleChanges = input.scale !== undefined && !sameRatingScale(currentScale, input.scale);
-      if (scaleChanges) {
+      return saveVerdict(tx, found.id, input, {
+        currentScale: overallVerdictScaleOf(found),
         // Only Overall Ratings with a Verdict: one with Rating field values
         // alone has nothing on this scale. In the "sameAsOverall" form the
         // Participants' Verdicts are on it too.
-        const overallCount = await tx.overallRating.count({
-          where: { item: { levelId: found.id }, OR: [{ verdictNumber: { not: null } }, { verdictLabel: { not: null } }] },
-        });
-        const sessionCount =
-          current.sessionFormMode === "sameAsOverall" ? await participantVerdictCount(tx, found.id) : 0;
-        const ratingCount = overallCount + sessionCount;
-        if (ratingCount > 0) throw errors.SCALE_LOCKED({ data: { ratingCount } });
-      }
-      const row = await tx.level.update({
-        where: { id: found.id },
-        data: { overallVerdictName: input.name, overallVerdictScale: scaleChanges ? input.scale : undefined },
+        async ratingCount() {
+          const overallCount = await tx.overallRating.count({
+            where: { item: { levelId: found.id }, OR: [{ verdictNumber: { not: null } }, { verdictLabel: { not: null } }] },
+          });
+          const sessionCount = found.sessionFormMode === "sameAsOverall" ? await participantVerdictCount(tx, found.id) : 0;
+          return overallCount + sessionCount;
+        },
+        columns: (name, scale) => ({ overallVerdictName: name, overallVerdictScale: scale }),
+        scaleLocked: (ratingCount) => errors.SCALE_LOCKED({ data: { ratingCount } }),
       });
-      return toLevel(row);
     });
   }),
 
   setSessionFormMode: authed.level.setSessionFormMode.handler(async ({ input, context, errors }) => {
     return prisma.$transaction(async (tx) => {
-      const found = await findMemberLevel(tx, input.id, context.user.id);
-      if (!found) throw errors.NOT_FOUND();
       // The same row lock as a Verdict scale change: session.save takes it
       // for share first, so no Participant value lands between the count
       // below and the switch.
-      await lockLevelVerdict(tx, found.id, "update");
-      const current = await tx.level.findUniqueOrThrow({ where: { id: found.id } });
+      const current = await findAndLockLevel(tx, input.id, context.user.id);
+      if (!current) throw errors.NOT_FOUND();
       // Once Participants have values, switching would reinterpret them.
       if (input.mode !== current.sessionFormMode) {
-        const sessionCount = await sessionsWithParticipantValues(tx, found.id);
+        const sessionCount = await sessionsWithParticipantValues(tx, current.id);
         if (sessionCount > 0) throw errors.SESSION_FORM_LOCKED({ data: { sessionCount } });
       }
       // The first time it gets its own form, the Session Verdict starts as a
       // copy of the Overall Verdict.
       const firstOwn = input.mode === "own" && current.sessionVerdictName === null;
       const row = await tx.level.update({
-        where: { id: found.id },
+        where: { id: current.id },
         data: {
           sessionFormMode: input.mode,
           ...(firstOwn
@@ -182,27 +209,16 @@ export const level = {
 
   updateSessionVerdict: authed.level.updateSessionVerdict.handler(async ({ input, context, errors }) => {
     return prisma.$transaction(async (tx) => {
-      const found = await findMemberLevel(tx, input.id, context.user.id);
+      const found = await findAndLockLevel(tx, input.id, context.user.id);
       if (!found) throw errors.NOT_FOUND();
-      await lockLevelVerdict(tx, found.id, "update");
-      const current = await tx.level.findUniqueOrThrow({
-        where: { id: found.id },
-        select: { sessionFormMode: true, sessionVerdictScale: true },
+      const form = sessionFormOf(found);
+      if (form.mode !== "own") throw errors.SAME_AS_OVERALL();
+      return saveVerdict(tx, found.id, input, {
+        currentScale: form.verdict.scale,
+        ratingCount: () => participantVerdictCount(tx, found.id),
+        columns: (name, scale) => ({ sessionVerdictName: name, sessionVerdictScale: scale }),
+        scaleLocked: (ratingCount) => errors.SCALE_LOCKED({ data: { ratingCount } }),
       });
-      if (current.sessionFormMode !== "own") throw errors.SAME_AS_OVERALL();
-      // As for the Overall Verdict: resending the current scale isn't a
-      // change, and a change is refused once Participants have Verdicts on it.
-      const scaleChanges =
-        input.scale !== undefined && !sameRatingScale(ratingScaleSchema.parse(current.sessionVerdictScale), input.scale);
-      if (scaleChanges) {
-        const ratingCount = await participantVerdictCount(tx, found.id);
-        if (ratingCount > 0) throw errors.SCALE_LOCKED({ data: { ratingCount } });
-      }
-      const row = await tx.level.update({
-        where: { id: found.id },
-        data: { sessionVerdictName: input.name, sessionVerdictScale: scaleChanges ? input.scale : undefined },
-      });
-      return toLevel(row);
     });
   }),
 
