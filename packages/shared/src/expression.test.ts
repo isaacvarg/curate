@@ -136,6 +136,13 @@ describe("comparison", () => {
     expect(run(set(itemValue), valued)).toBe(true);
   });
 
+  it("compares the Item's value with a literal between the scale's steps", () => {
+    const valued: ItemValues = { attributes: {}, ratings: {}, itemValue: 3.7 };
+    expect(run(cmp(">=", itemValue, num(3.5)), valued)).toBe(true);
+    expect(run(cmp(">=", itemValue, num(3.75)), valued)).toBe(false);
+    expect(run(cmp("<", itemValue, num(3.75)), valued)).toBe(true);
+  });
+
   it("orders an Item's value on a label Verdict by the label's position", () => {
     const labelLevel: ExpressionLevel = { fields: [], verdict: { name: "Overall", scale: { kind: "labels", labels: ["Meh", "Good", "Great"] } } };
     const valued: ItemValues = { attributes: {}, ratings: {}, itemValue: "Good" };
@@ -388,6 +395,20 @@ describe("validation", () => {
     it("checks an item value literal against the Verdict's scale and type", () => {
       expect(reasons(wrap(cmp(">=", itemValue, num(6))), "filter")).toEqual(["outOfBounds"]);
       expect(reasons(wrap(cmp(">=", itemValue, text("4"))), "filter")).toEqual(["typeMismatch"]);
+    });
+
+    it("accepts any item value literal within the Verdict's range, since values are unrounded", () => {
+      expect(validateExpression(wrap(cmp(">=", itemValue, num(3.5))), level, "filter").success).toBe(true);
+      expect(validateExpression(wrap(cmp("<", itemValue, num(1.25))), level, "filter").success).toBe(true);
+      expect(reasons(wrap(cmp(">=", itemValue, num(0.5))), "filter")).toEqual(["outOfBounds"]);
+      // The Verdict itself still takes only the scale's steps.
+      expect(reasons(wrap(cmp(">=", verdict, num(3.5))), "filter")).toEqual(["outOfBounds"]);
+    });
+
+    it("still takes only the scale's labels for an item value on a label scale", () => {
+      const labelLevel: ExpressionLevel = { fields: [], verdict: { name: "Overall", scale: { kind: "labels", labels: ["Meh", "Good"] } } };
+      expect(validateExpression(wrap(cmp(">=", itemValue, text("Good"))), labelLevel, "filter").success).toBe(true);
+      expect(validateExpression(wrap(cmp(">=", itemValue, text("Fine"))), labelLevel, "filter").success).toBe(false);
     });
 
     it("filter accepts Attribute, Rating field and Verdict references", () => {

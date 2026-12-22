@@ -78,6 +78,17 @@ export function ratingValueSchema(scale: RatingScale): z.ZodType<RatingValue> {
     .transform((v) => snapToStep(scale, v));
 }
 
+// Any value from the scale's worst to its best, not only its steps: what an
+// average or a value between steps (such as an Item's value) is compared
+// with. A label scale has nothing between its labels, so it takes a label.
+export function ratingRangeSchema(scale: RatingScale): z.ZodType<RatingValue> {
+  if (scale.kind === "labels") return ratingValueSchema(scale);
+  return z
+    .number()
+    .min(scale.min, { message: `Must be at least ${scale.min}.` })
+    .max(scale.max, { message: `Must be at most ${scale.max}.` });
+}
+
 // Accepted values are only within tolerance of a step, so store the step
 // itself: min + k·step, rounded to the decimals of min and step to drop the
 // float error that sum brings (0.1 + 0.2 → 0.3).
