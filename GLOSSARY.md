@@ -57,8 +57,16 @@ The one bottom-line Rating every Overall Rating and Session rating has, on a bou
 _Avoid_: Headline, bottom line, grade, overall score
 
 **Overall Verdict**:
-The Verdict that Overall Ratings of a Level's Items are given in: its name and its scale, set per Level. Session ratings will have a Verdict of their own beside it.
+The Verdict that Overall Ratings of a Level's Items are given in: its name and its scale, set per Level.
 _Avoid_: Level Verdict, default Verdict
+
+**Session form**:
+What each Participant of a Session at a Level is asked: a Verdict, Rating fields and Observations, set per Level. It is either the same as Overall (the Overall Verdict and the overall Rating fields) or its own (a Session Verdict and Session Rating fields), with Observations in both.
+_Avoid_: Session template, log form
+
+**Session Verdict**:
+The Verdict a Level's own Session form asks each Participant for, with a name and scale of its own beside the Overall Verdict. A Session form that is the same as Overall asks for the Overall Verdict instead.
+_Avoid_: Session score, play rating
 
 **Item value**:
 The one number that represents an Item for a User in lists, sorting and filters, taken from the source its Collection chooses: the Overall Verdict (falling back to the Session average by default), the Session average, the latest Session, the Participant average, or the average of child Items. It is averaged on 0–1 and shown on the Level's Overall Verdict scale.
