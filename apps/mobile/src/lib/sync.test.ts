@@ -14,7 +14,18 @@ import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { memoryStorage } from "./outbox";
 import { createQueryClient } from "./query-cache";
-import { guestsShown, itemShown, itemsShown, openSync, sessionShown, sessionsShown, syncCounts } from "./sync";
+import {
+  type Change,
+  discardEffects,
+  guestsShown,
+  itemShown,
+  itemsShown,
+  openSync,
+  sessionShown,
+  sessionsShown,
+  syncCounts,
+  waitingOn,
+} from "./sync";
 
 const wingspan = { id: "wingspan", name: "Wingspan" };
 
@@ -597,6 +608,182 @@ describe("Items and Guests created on the phone", () => {
     ]);
   });
 });
+
+describe("Changes that need attention", () => {
+  const nameTaken = () =>
+    new ORPCError("GUEST_NAME_TAKEN", {
+      defined: true,
+      status: 409,
+      message: "You already have a Guest called Sam.",
+      data: { guestId: "another-sam" },
+    });
+
+  // Sam is a new Guest whose name the server says is taken; s1 has Sam take
+  // part, s2 doesn't.
+  async function samTaken() {
+    const server = fakeServer();
+    server.state.online = false;
+    const opened = await open(server);
+    server.state.reject = (path, input) => (path === "guest.upsert" && input.name === "Sam" ? nameTaken() : undefined);
+    await opened.sync.upsertGuest({ id: ids.sam, name: "Sam" });
+    const withSam = saveInput("s1", { participants: [guestTakingPart(ids.sam)] });
+    await opened.sync.saveSession(withSam, {
+      shown: { ...shownOf(withSam), participants: [shownGuest(ids.sam, "Sam")] },
+      context: { ...context, guestIds: [ids.sam] },
+    });
+    const alone = saveInput("s2");
+    await opened.sync.saveSession(alone, { shown: shownOf(alone), context });
+    server.state.online = true;
+    await opened.sync.flush();
+    server.calls.length = 0;
+    const guest = opened.sync.changes()[0]!;
+    return { server, ...opened, guest };
+  }
+
+  const recordIds = (changes: readonly Change[]) => changes.map((c) => c.mutation.recordId);
+
+  it("shows a refused change with the reason and what else the typed error said", async () => {
+    const { sync, guest } = await samTaken();
+
+    expect(guest).toMatchObject({
+      status: "needs-attention",
+      reason: "You already have a Guest called Sam.",
+      details: { code: "GUEST_NAME_TAKEN", data: { guestId: "another-sam" } },
+    });
+    expect(sync.changes().map((c) => [c.mutation.recordId, c.status])).toEqual([
+      [ids.sam, "needs-attention"],
+      ["s1", "held"],
+    ]);
+  });
+
+  it("lists the changes waiting on a refused one", async () => {
+    const { sync, guest } = await samTaken();
+
+    expect(recordIds(waitingOn(sync.changes(), guest.id))).toEqual(["s1"]);
+  });
+
+  it("sends a refused Guest again under a new name, then the Sessions that waited on it", async () => {
+    const { server, sync, guest } = await samTaken();
+    server.state.online = false;
+
+    expect(await sync.retry(guest.id, { name: "Sam B" })).toEqual({ success: true });
+    // The Session shows the new name while it waits.
+    expect(sessionsShown(wingspan.id, [], sync.changes())[0]?.participants).toEqual([shownGuest(ids.sam, "Sam B")]);
+    server.state.online = true;
+    await sync.flush();
+    expect(sync.changes()).toEqual([]);
+
+    expect(server.calls).toEqual([`guest.upsert ${ids.sam}`, "session.save s1"]);
+    expect(server.guests.get(ids.sam)).toEqual({ id: ids.sam, name: "Sam B" });
+  });
+
+  it("refuses a blank new name on the phone, leaving the change as it was", async () => {
+    const { server, sync, guest } = await samTaken();
+
+    expect(await sync.retry(guest.id, { name: "  " })).toEqual({ success: false, message: "Give them a name." });
+
+    expect(sync.changes()[0]).toEqual(guest);
+    expect(server.calls).toEqual([]);
+  });
+
+  it("tries a refused change again as it is, and parks it again if the server still refuses it", async () => {
+    const { server, sync, guest } = await samTaken();
+
+    await sync.retry(guest.id);
+    await sync.flush();
+    expect(sync.changes().map((c) => [c.mutation.recordId, c.status])).toEqual([
+      [ids.sam, "needs-attention"],
+      ["s1", "held"],
+    ]);
+
+    server.state.reject = undefined;
+    await sync.retry(sync.changes()[0]!.id);
+    await vi.waitFor(() => expect(sync.changes()).toEqual([]));
+    expect(server.calls).toEqual([`guest.upsert ${ids.sam}`, "session.save s1"]);
+  });
+
+  it("gives the Sessions waiting on a Guest whose name was taken to the Guest who has it", async () => {
+    const { server, sync, guest } = await samTaken();
+
+    await sync.switchToExistingGuest(guest.id);
+    expect(sessionsShown(wingspan.id, [], sync.changes())[0]?.participants).toEqual([shownGuest("another-sam", "Sam")]);
+    await vi.waitFor(() => expect(sync.changes()).toEqual([]));
+
+    expect(server.calls).toEqual(["session.save s1"]);
+    expect(server.guests.has(ids.sam)).toBe(false);
+  });
+
+  it("says what discarding a refused Guest does to the Sessions waiting on it, then takes the Guest out of them", async () => {
+    const { server, sync, guest } = await samTaken();
+
+    const effects = discardEffects(sync.changes(), guest.id);
+    expect(recordIds(effects.discarded)).toEqual([]);
+    expect(recordIds(effects.edited)).toEqual(["s1"]);
+
+    await sync.discard(guest.id);
+    expect(sessionsShown(wingspan.id, [], sync.changes())[0]?.participants).toEqual([]);
+    await vi.waitFor(() => expect(sync.changes()).toEqual([]));
+
+    expect(server.calls).toEqual(["session.save s1"]);
+    expect(server.guests.has(ids.sam)).toBe(false);
+  });
+
+  it("discards a refused Item with its Sessions and the Items under it, and takes it out of Sessions that only used it", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const { sync } = await open(server);
+    server.state.reject = (path, input) =>
+      path === "item.create" && input.id === ids.stout
+        ? new ORPCError("INVALID_STRUCTURE", { defined: true, status: 400, message: "This Item can't go there." })
+        : undefined;
+    // The Stout is one of the Items a Session can use.
+    const save = async (input: SessionSaveInput) =>
+      sync.saveSession(input, { shown: shownOf(input), context: { ...context, childItemIds: [ids.stout] } });
+
+    await sync.createItem(beerInput(ids.stout, "Basement Stout"), { breadcrumb: [cellar] });
+    await sync.createItem({ ...beerInput(ids.porter, "Stout, aged"), parentId: ids.stout }, { breadcrumb: [cellar] });
+    await save(saveInput("of-stout", { itemId: ids.stout }));
+    await save(saveInput("of-aged", { itemId: ids.porter }));
+    await save(saveInput("using-stout", { usedItemIds: [ids.stout] }));
+    server.state.online = true;
+    await sync.flush();
+    server.calls.length = 0;
+    const stout = sync.changes()[0]!;
+
+    const effects = discardEffects(sync.changes(), stout.id);
+    expect(recordIds(effects.discarded)).toEqual([ids.porter, "of-stout", "of-aged"]);
+    expect(recordIds(effects.edited)).toEqual(["using-stout"]);
+
+    await sync.discard(stout.id);
+    await vi.waitFor(() => expect(sync.changes()).toEqual([]));
+
+    expect(server.calls).toEqual(["session.save using-stout"]);
+    expect(server.sessions.get("using-stout")?.usedItems).toEqual([]);
+  });
+
+  it("drops a refused Session save at once when discarded, and the server's version shows again", async () => {
+    const server = fakeServer();
+    const { sync } = await open(server);
+    const first = saveInput("s1", { notes: "first" });
+    await sync.saveSession(first, { shown: shownOf(first), context });
+    await sync.flush();
+    const synced = server.sessions.get("s1")!;
+    server.state.reject = () => new ORPCError("NOT_FOUND", { defined: true, status: 404, message: "Item not found." });
+    const edit = saveInput("s1", { notes: "edited" });
+    await sync.saveSession(edit, { shown: shownOf(edit, 1), context });
+    await sync.flush();
+
+    await sync.discard(sync.changes()[0]!.id);
+
+    expect(sync.changes()).toEqual([]);
+    expect(sessionsShown(wingspan.id, [synced], sync.changes())).toEqual([synced]);
+  });
+});
+
+// A Guest as a Session shows them, before the server has the Session.
+function shownGuest(id: string, name: string) {
+  return { ...guestTakingPart(id), person: { type: "guest" as const, id, name } };
+}
 
 // A Guest Participant with nothing recorded yet.
 function guestTakingPart(guestId: string) {

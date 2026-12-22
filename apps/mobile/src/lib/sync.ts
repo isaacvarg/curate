@@ -3,6 +3,7 @@
 // quickly added Items, made with or without a connection. Each write is checked on the phone first, shows at
 // once on top of what the server last sent ("pending" until acknowledged),
 // and is sent in order when the phone is online.
+import { ORPCError } from "@orpc/client";
 import type { ContractRouterClient } from "@orpc/contract";
 import {
   type BreadcrumbEntry,
@@ -32,6 +33,7 @@ import {
   type OutboxStorage,
   openOutbox,
   PermanentRejection,
+  type RejectionDetails,
   type RetryPolicy,
 } from "./outbox";
 
@@ -50,11 +52,14 @@ export type SyncInput =
   | ItemCreation
   | { guest: GuestUpsertInput };
 
-// One write not yet acknowledged, in the order it was made.
+// One write not yet acknowledged, in the order it was made. A refused one
+// has the server's `reason` to show and its typed error's `details`.
 export interface Change {
+  id: number;
   mutation: Mutation<SyncInput>;
   status: EntryStatus;
   reason?: string;
+  details?: RejectionDetails;
 }
 
 // A Session as shown: the server's, or the phone's version of it while a
@@ -163,7 +168,8 @@ export async function openSync({
           await send(mutation);
         } catch (error) {
           if (rejectionKind(error) === "transient") throw error;
-          throw new PermanentRejection(errorMessage(error, { fallback: failedTo[mutation.kind] }));
+          const details = error instanceof ORPCError && error.defined ? { code: error.code, data: error.data } : undefined;
+          throw new PermanentRejection(errorMessage(error, { fallback: failedTo[mutation.kind] }), details);
         }
       },
     },
@@ -234,6 +240,45 @@ export async function openSync({
       await outbox.enqueue({ kind: "guest.upsert", recordId: checked.data.id, input: { guest: checked.data } });
       void outbox.flush();
       return { success: true };
+    },
+    // Sends change `id` again, as it is or, for a new Guest or Item, under a
+    // new `name`, which is checked first. Whatever waited on it is released.
+    async retry(id: number, edit?: { name: string }): Promise<{ success: true } | { success: false; message: string }> {
+      const change = changes.find((c) => c.id === id);
+      if (!change) return { success: true };
+      const renamed = edit ? renamedTo(change.mutation, edit.name) : { success: true as const, mutation: change.mutation };
+      if (!renamed.success) return renamed;
+      const replace = [{ id, mutation: renamed.mutation }];
+      if (edit) {
+        for (const c of changes) {
+          if (c.id === id || !(c.mutation.refs ?? []).includes(change.mutation.recordId)) continue;
+          replace.push({ id: c.id, mutation: renamingIn(c.mutation, change.mutation.recordId, edit.name.trim()) });
+        }
+      }
+      await outbox.revise({ replace });
+      void outbox.flush();
+      return { success: true };
+    },
+    // Drops change `id`, with what `discardEffects` says goes with it or
+    // changes, and sends whatever that releases.
+    async discard(id: number): Promise<void> {
+      await outbox.revise(discardPlan(changes, id));
+      void outbox.flush();
+    },
+    // For a new Guest whose name another of the User's Guests already has:
+    // drops the new Guest and has the Guest with the name take part instead
+    // in the Sessions that waited on it, then sends them.
+    async switchToExistingGuest(id: number): Promise<void> {
+      const change = changes.find((c) => c.id === id);
+      const existing = change && existingGuestOf(change);
+      if (!change || !existing) return;
+      const guestId = change.mutation.recordId;
+      const discard = changes.filter((c) => c.mutation.recordId === guestId).map((c) => c.id);
+      const replace = changes
+        .filter((c) => c.mutation.kind === "session.save" && (c.mutation.refs ?? []).includes(guestId))
+        .map((c) => ({ id: c.id, mutation: withGuestSwapped(c.mutation, guestId, existing) }));
+      await outbox.revise({ discard, replace });
+      void outbox.flush();
     },
     // Writes not yet acknowledged, in order. The same array until they change.
     changes(): readonly Change[] {
@@ -406,4 +451,153 @@ export function guestsShown(list: readonly Guest[], changes: readonly Change[]):
 export function syncCounts(changes: readonly Change[]): { waiting: number; needsAttention: number } {
   const needsAttention = changes.filter((c) => c.status === "needs-attention").length;
   return { waiting: changes.length - needsAttention, needsAttention };
+}
+
+// The Guest who already has a refused new Guest's name, when that is why the
+// server refused it.
+export function existingGuestOf(change: Change): string | undefined {
+  if (change.mutation.kind !== "guest.upsert" || change.details?.code !== "GUEST_NAME_TAKEN") return undefined;
+  const guestId = (change.details.data as { guestId?: unknown } | undefined)?.guestId;
+  return typeof guestId === "string" ? guestId : undefined;
+}
+
+// The changes on hold behind change `id`: those that write or need a record
+// it writes, and so on down.
+export function waitingOn(changes: readonly Change[], id: number): Change[] {
+  const at = changes.findIndex((c) => c.id === id);
+  if (at === -1) return [];
+  const blocked = new Set([changes[at]!.mutation.recordId]);
+  return changes.slice(at + 1).filter(({ mutation, status }) => {
+    if (status !== "held" || ![mutation.recordId, ...(mutation.refs ?? [])].some((r) => blocked.has(r))) return false;
+    blocked.add(mutation.recordId);
+    return true;
+  });
+}
+
+// What else discarding change `id` does, in queue order. A new Guest or Item
+// will then never exist, so the changes that only make sense with it go too
+// (a Session of the Item, an Item under it, another write of it) and the
+// Sessions it merely takes part in, or was used in, go on without it.
+export function discardEffects(changes: readonly Change[], id: number): { discarded: Change[]; edited: Change[] } {
+  const { discard, replace } = discardPlan(changes, id);
+  const edited = new Set(replace.map((r) => r.id));
+  return {
+    discarded: changes.filter((c) => c.id !== id && discard.includes(c.id)),
+    edited: changes.filter((c) => edited.has(c.id)),
+  };
+}
+
+function discardPlan(changes: readonly Change[], id: number) {
+  const target = changes.find((c) => c.id === id);
+  const discard = new Set<number>();
+  const edits = new Map<number, Mutation<SyncInput>>();
+  const gone = target ? [target] : [];
+  if (target) discard.add(target.id);
+  for (let next = gone.shift(); next; next = gone.shift()) {
+    const { kind, recordId } = next.mutation;
+    if (kind !== "guest.upsert" && kind !== "item.create") continue;
+    for (const c of changes) {
+      if (discard.has(c.id)) continue;
+      const mutation = edits.get(c.id) ?? c.mutation;
+      if (needs(mutation, recordId)) {
+        discard.add(c.id);
+        edits.delete(c.id);
+        gone.push(c);
+      } else if (mutation.kind === "session.save" && (mutation.refs ?? []).includes(recordId)) {
+        edits.set(c.id, withoutRecord(mutation, recordId));
+      }
+    }
+  }
+  return {
+    discard: [...discard],
+    replace: [...edits].map(([entryId, mutation]) => ({ id: entryId, mutation })),
+  };
+}
+
+// Whether `mutation` makes no sense without record `id`: another write of it,
+// an Item under it, or a Session of it.
+function needs(mutation: Mutation<SyncInput>, id: string): boolean {
+  if (mutation.recordId === id) return true;
+  if (mutation.kind === "item.create") return (mutation.input as ItemCreation).create.parentId === id;
+  if (mutation.kind === "session.save") return (mutation.input as { save: SessionSaveInput }).save.itemId === id;
+  return false;
+}
+
+type SessionSave = { save: SessionSaveInput; shown: Session };
+
+// A Session save changed by `edit` (on what's sent and what's shown), still
+// waiting on the records it then refers to.
+function editedSave(mutation: Mutation<SyncInput>, edit: (input: SessionSave) => SessionSave): Mutation<SyncInput> {
+  const input = edit(mutation.input as SessionSave);
+  const { save } = input;
+  return { ...mutation, refs: [save.itemId, ...save.usedItemIds, ...guestIdsOf(save)], input };
+}
+
+// A Session save without Guest or used Item `id`.
+function withoutRecord(mutation: Mutation<SyncInput>, id: string): Mutation<SyncInput> {
+  return editedSave(mutation, ({ save, shown }) => ({
+    save: {
+      ...save,
+      usedItemIds: save.usedItemIds.filter((i) => i !== id),
+      participants: save.participants.filter((p) => !(p.person.type === "guest" && p.person.guestId === id)),
+    },
+    shown: {
+      ...shown,
+      usedItems: shown.usedItems.filter((i) => i.id !== id),
+      participants: shown.participants.filter((p) => !(p.person.type === "guest" && p.person.id === id)),
+    },
+  }));
+}
+
+// A Session save with Guest `to` taking part in place of Guest `from`.
+function withGuestSwapped(mutation: Mutation<SyncInput>, from: string, to: string): Mutation<SyncInput> {
+  return editedSave(mutation, ({ save, shown }) => ({
+    save: {
+      ...save,
+      participants: save.participants.map((p) =>
+        p.person.type === "guest" && p.person.guestId === from ? { ...p, person: { type: "guest", guestId: to } } : p,
+      ),
+    },
+    shown: {
+      ...shown,
+      participants: shown.participants.map((p) =>
+        p.person.type === "guest" && p.person.id === from ? { ...p, person: { ...p.person, id: to } } : p,
+      ),
+    },
+  }));
+}
+
+// A new Guest's or Item's write under a new name, checked as when it was made.
+function renamedTo(
+  mutation: Mutation<SyncInput>,
+  name: string,
+): { success: true; mutation: Mutation<SyncInput> } | { success: false; message: string } {
+  if (mutation.kind === "guest.upsert") {
+    const checked = guestUpsertInputSchema.safeParse({ ...(mutation.input as { guest: GuestUpsertInput }).guest, name });
+    if (!checked.success) return { success: false, message: "Give them a name." };
+    return { success: true, mutation: { ...mutation, input: { guest: checked.data } } };
+  }
+  if (mutation.kind === "item.create") {
+    const { create, breadcrumb } = mutation.input as ItemCreation;
+    const checked = itemCreateInputSchema.safeParse({ ...create, name });
+    if (!checked.success) return { success: false, message: checked.error.issues[0]?.message ?? failedTo["item.create"] };
+    return { success: true, mutation: { ...mutation, input: { create: { ...checked.data, id: create.id }, breadcrumb } } };
+  }
+  return { success: true, mutation };
+}
+
+// A change that refers to Guest or Item `id`, showing it under its new name.
+function renamingIn(mutation: Mutation<SyncInput>, id: string, name: string): Mutation<SyncInput> {
+  if (mutation.kind !== "session.save") return mutation;
+  return editedSave(mutation, ({ save, shown }) => ({
+    save,
+    shown: {
+      ...shown,
+      item: shown.item.id === id ? { ...shown.item, name } : shown.item,
+      usedItems: shown.usedItems.map((i) => (i.id === id ? { ...i, name } : i)),
+      participants: shown.participants.map((p) =>
+        p.person.type === "guest" && p.person.id === id ? { ...p, person: { ...p.person, name } } : p,
+      ),
+    },
+  }));
 }

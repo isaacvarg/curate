@@ -305,6 +305,119 @@ describe("outbox", () => {
     expect(new Set(ids).size).toBe(2);
   });
 
+  describe("revising parked entries", () => {
+    // A Guest whose name was taken, a Session waiting on them, and one that isn't.
+    async function parkedGuest(storage = memoryStorage()) {
+      const server = fakeServer();
+      server.failWith((m) =>
+        m.kind === "guest.upsert" && m.input.name === "Sam" ? new PermanentRejection("Name taken.") : undefined,
+      );
+      const outbox = await openOutbox({ transport: server.transport, storage });
+      await outbox.enqueue(upsertGuest("g1", "Sam"));
+      await outbox.enqueue(saveSession("s1", { guestIds: ["g1"] }));
+      await outbox.enqueue(createItem("i1", "Lager"));
+      await outbox.flush();
+      const [guest, session] = outbox.entries();
+      return { server, outbox, guest: guest!, session: session! };
+    }
+
+    it("tries an edited entry again in its place, releasing what waited on it", async () => {
+      const { server, outbox, guest } = await parkedGuest();
+
+      await outbox.revise({ replace: [{ id: guest.id, mutation: upsertGuest("g1", "Sam B") }] });
+      expect(outbox.entries().map((e) => [e.mutation.recordId, e.status])).toEqual([
+        ["g1", "pending"],
+        ["s1", "pending"],
+      ]);
+      await outbox.flush();
+
+      expect(server.applied).toEqual(["item.create i1", "guest.upsert g1", "session.save s1"]);
+      expect(server.records.get("g1")).toEqual({ name: "Sam B" });
+      expect(outbox.entries()).toEqual([]);
+    });
+
+    it("parks an entry tried again unchanged if the server still refuses it", async () => {
+      const { outbox, guest } = await parkedGuest();
+
+      await outbox.revise({ replace: [{ id: guest.id, mutation: guest.mutation }] });
+      await outbox.flush();
+
+      expect(outbox.entries().map((e) => [e.mutation.recordId, e.status, e.reason])).toEqual([
+        ["g1", "needs-attention", "Name taken."],
+        ["s1", "held", undefined],
+      ]);
+    });
+
+    it("discards entries and edits others in one step", async () => {
+      const { server, outbox, guest, session } = await parkedGuest();
+
+      await outbox.revise({ discard: [guest.id], replace: [{ id: session.id, mutation: saveSession("s1") }] });
+      await outbox.flush();
+
+      expect(server.applied).toEqual(["item.create i1", "session.save s1"]);
+      expect(server.records.has("g1")).toBe(false);
+      expect(outbox.entries()).toEqual([]);
+    });
+
+    it("keeps a revision across a restart", async () => {
+      const storage = memoryStorage();
+      const { outbox, guest } = await parkedGuest(storage);
+      await outbox.revise({ replace: [{ id: guest.id, mutation: upsertGuest("g1", "Sam B") }] });
+      outbox.close();
+
+      const reopened = await openOutbox({ transport: fakeServer().transport, storage });
+
+      expect(reopened.entries().map((e) => [e.mutation.input, e.status])).toEqual([
+        [{ name: "Sam B" }, "pending"],
+        [{ guestIds: ["g1"] }, "pending"],
+      ]);
+    });
+
+    it("keeps the details the server gave with a refusal, across a restart, until the entry is revised", async () => {
+      const storage = memoryStorage();
+      const server = fakeServer();
+      server.failWith(() => new PermanentRejection("Name taken.", { code: "GUEST_NAME_TAKEN", data: { guestId: "g0" } }));
+      const outbox = await openOutbox({ transport: server.transport, storage });
+      await outbox.enqueue(upsertGuest("g1", "Sam"));
+      await outbox.flush();
+      outbox.close();
+
+      const reopened = await openOutbox({ transport: server.transport, storage });
+      const [parked] = reopened.entries();
+      expect(parked).toMatchObject({
+        status: "needs-attention",
+        reason: "Name taken.",
+        details: { code: "GUEST_NAME_TAKEN", data: { guestId: "g0" } },
+      });
+
+      await reopened.revise({ replace: [{ id: parked!.id, mutation: upsertGuest("g1", "Sam B") }] });
+      expect(reopened.entries()[0]).toEqual({ id: parked!.id, mutation: upsertGuest("g1", "Sam B"), status: "pending" });
+    });
+
+    it("ignores ids no longer queued", async () => {
+      const { outbox, guest } = await parkedGuest();
+      await outbox.revise({ discard: [guest.id] });
+
+      await outbox.revise({ discard: [guest.id], replace: [{ id: guest.id, mutation: guest.mutation }] });
+
+      expect(outbox.entries().map((e) => e.mutation.recordId)).toEqual(["s1"]);
+    });
+  });
+
+  it("sends a Session saved again after the server refused it, in place of the refused save", async () => {
+    const server = fakeServer();
+    server.failWith((m) => (m.recordId === "s1" && m.input.name === "draft" ? new PermanentRejection("Item deleted.") : undefined));
+    const outbox = await openOutbox({ transport: server.transport, storage: memoryStorage() });
+    await outbox.enqueue(saveSession("s1", { name: "draft" }));
+    await outbox.flush();
+
+    await outbox.enqueue(saveSession("s1", { name: "fixed" }));
+    await outbox.flush();
+
+    expect(server.records.get("s1")).toEqual({ name: "fixed" });
+    expect(outbox.entries()).toEqual([]);
+  });
+
   it("tells subscribers each time its entries change, until they unsubscribe", async () => {
     const server = fakeServer();
     const outbox = await openOutbox({ transport: server.transport, storage: memoryStorage() });

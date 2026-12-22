@@ -43,7 +43,7 @@ import { guestsShown, itemsShown, sessionsShown } from "@/lib/sync";
 import { spacing } from "@/theme";
 
 // "19 Dec 2026, 19:30" in the phone's own format, or the day alone.
-function describeWhen(session: Pick<Session, "occurredOn" | "occurredAt">): string {
+export function describeWhen(session: Pick<Session, "occurredOn" | "occurredAt">): string {
   const day = parseIsoDate(session.occurredOn);
   if (!day) return session.occurredOn;
   const date = day.toLocaleDateString(undefined, { dateStyle: "medium" });
