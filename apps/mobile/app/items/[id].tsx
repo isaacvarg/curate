@@ -4,21 +4,31 @@ import { Link, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { type ComponentProps, Fragment, useState } from "react";
 import { Pressable, View } from "react-native";
 import { ItemAttributes } from "@/components/attributes";
-import { AddItem, ItemList } from "@/components/items";
-import { Button, ErrorText, Loading, Screen, Section, Text } from "@/components/ui";
+import { AddItem, ItemList, ItemValueSummary, useShownItem } from "@/components/items";
+import { Button, ErrorText, Hint, Loading, Screen, Section, Text } from "@/components/ui";
 import { OverallRatingControl } from "@/components/overall-rating";
+import { SessionHistory } from "@/components/sessions";
+import { useSyncChanges } from "@/components/sync";
 import { orpc } from "@/lib/api";
 import type { ValueDraft } from "@/lib/attribute";
+import { authClient } from "@/lib/auth-client";
+import { itemValueShown } from "@/lib/item-value";
+import { isUnavailableOffline } from "@/lib/query-cache";
 import { visibleFieldsWithDrafts } from "@/lib/visibility";
 import { spacing } from "@/theme";
 
 // An Item: its breadcrumb (Collection, then ancestors from the top Level),
-// its child Items, and adding a child unless it's at the deepest Level.
+// its child Items, and adding a child unless it's at the deepest Level. One
+// added on the phone opens at once; until it syncs, it can have Sessions
+// logged and children added, but not be rated, edited or deleted.
 export default function ItemScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const item = useQuery(orpc.item.get.queryOptions({ input: { id } }));
-  const collectionId = item.data?.collectionId;
+  const { item: shown, query: item } = useShownItem(id);
+  const userId = authClient.useSession().data?.user.id ?? "";
+  const changes = useSyncChanges();
+  const synced = shown?.sync === undefined;
+  const collectionId = shown?.collectionId;
   const collection = useQuery({
     ...orpc.collection.get.queryOptions({ input: { id: collectionId ?? "" } }),
     enabled: collectionId !== undefined,
@@ -27,11 +37,12 @@ export default function ItemScreen() {
   // The Attributes as being edited, so conditional fields follow them live.
   const [drafts, setDrafts] = useState<Record<string, ValueDraft>>({});
   const levelFields = useQuery({
-    ...orpc.field.list.queryOptions({ input: { levelId: item.data?.levelId ?? "" } }),
-    enabled: item.data !== undefined,
+    ...orpc.field.list.queryOptions({ input: { levelId: shown?.levelId ?? "" } }),
+    enabled: shown !== undefined && synced,
   });
 
-  if (item.error || collection.error) {
+  // A failed refresh leaves what was loaded before on screen.
+  if ((item.error && !shown) || (collection.error && !collection.data)) {
     const notFound = isDefinedError(item.error) && item.error.code === "NOT_FOUND";
     return (
       <Screen>
@@ -40,15 +51,15 @@ export default function ItemScreen() {
     );
   }
 
-  if (!item.data || !collection.data) {
+  if (!shown || !collection.data) {
     return (
       <Screen>
-        <Loading />
+        <Loading offline={isUnavailableOffline(item, collection)} />
       </Screen>
     );
   }
 
-  const { name, breadcrumb, levelId } = item.data;
+  const { name, breadcrumb, levelId } = shown;
   const { levels } = collection.data;
   const position = levels.findIndex((level) => level.id === levelId);
   const level = levels[position];
@@ -57,7 +68,7 @@ export default function ItemScreen() {
   const visibleIds =
     level && levelFields.data
       ? new Set(
-          visibleFieldsWithDrafts(levelFields.data, level.overallVerdict, item.data.attributes, drafts).map(
+          visibleFieldsWithDrafts(levelFields.data, level.overallVerdict, shown.attributes, drafts).map(
             (field) => field.id,
           ),
         )
@@ -86,13 +97,29 @@ export default function ItemScreen() {
             </Fragment>
           ))}
         </View>
-        <Button
-          variant="text"
-          title="Rename or delete"
-          onPress={() => router.push({ pathname: "/items/edit/[id]", params: { id } })}
-        />
+        {synced ? (
+          <Button
+            variant="text"
+            title="Rename or delete"
+            onPress={() => router.push({ pathname: "/items/edit/[id]", params: { id } })}
+          />
+        ) : (
+          <Hint>
+            {shown.sync === "needs-attention"
+              ? "The server couldn't add this Item. It needs attention."
+              : "Not yet synced. You can log Sessions now; rate it and set its Attributes once it has synced."}
+          </Hint>
+        )}
       </View>
-      {level ? (
+      {level && synced && item.data ? (
+        <ItemValueSummary
+          // Counts the Sessions logged on the phone that haven't synced yet.
+          value={itemValueShown(id, userId, item.data.valueInput, changes)}
+          scale={level.overallVerdict.scale}
+          source={collection.data.itemValueSource}
+        />
+      ) : null}
+      {level && synced && item.data ? (
         <Section title="Overall Rating">
           <OverallRatingControl
             itemId={id}
@@ -103,7 +130,13 @@ export default function ItemScreen() {
           />
         </Section>
       ) : null}
-      {level ? (
+      <SessionHistory
+        itemId={id}
+        synced={synced}
+        sessionCount={shown.sessionCount}
+        lastSessionOn={shown.lastSessionOn}
+      />
+      {level && synced && item.data ? (
         <Section title="Attributes">
           <ItemAttributes itemId={id} levelId={levelId} values={item.data.attributes}
             visibleIds={visibleIds}
@@ -111,7 +144,14 @@ export default function ItemScreen() {
           />
         </Section>
       ) : null}
-      {childLevel ? <AddItem collectionId={collection.data.id} level={childLevel} parentId={id} /> : null}
+      {childLevel ? (
+        <AddItem
+          collectionId={collection.data.id}
+          level={childLevel}
+          parentId={id}
+          breadcrumb={[...breadcrumb, { id, name, levelId }]}
+        />
+      ) : null}
     </>
   );
 
@@ -120,6 +160,7 @@ export default function ItemScreen() {
     <ItemList
       collectionId={collection.data.id}
       parentId={id}
+      parentSynced={synced}
       scale={childLevel.overallVerdict.scale}
       emptyText={`No ${childLevel.name} yet.`}
       header={header}

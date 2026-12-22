@@ -33,3 +33,27 @@ describe("orderAfterMove", () => {
     expect(orderAfterMove(fields, "rating", 2, 1)).toEqual(["a", "p", "b", "q", "r"]);
   });
 });
+
+// A Level with both forms: overall Rating fields (p, q), session Rating fields
+// (s, t) and an Observation (o) between them.
+const withSessionForm = [
+  { id: "p", kind: "rating", form: "overall" },
+  { id: "s", kind: "rating", form: "session" },
+  { id: "o", kind: "observation", form: "session" },
+  { id: "q", kind: "rating", form: "overall" },
+  { id: "t", kind: "rating", form: "session" },
+] as const;
+
+describe("orderAfterMove with a Session form", () => {
+  it("moves a session Rating field among the session Rating fields only", () => {
+    expect(orderAfterMove(withSessionForm, "sessionRating", 0, 1)).toEqual(["p", "t", "o", "q", "s"]);
+  });
+
+  it("moves an overall Rating field among the overall Rating fields only", () => {
+    expect(orderAfterMove(withSessionForm, "rating", 1, -1)).toEqual(["q", "s", "o", "p", "t"]);
+  });
+
+  it("keeps a lone Observation in its slot", () => {
+    expect(orderAfterMove(withSessionForm, "observation", 0, 1)).toEqual(["p", "s", "o", "q", "t"]);
+  });
+});

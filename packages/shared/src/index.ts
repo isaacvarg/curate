@@ -16,6 +16,8 @@ export {
   type DependentCondition,
   type FieldCreateInput,
   type FieldDeletePreview,
+  type ObservationConfigInput,
+  observationConfigInputSchema,
   conditionLoopDataSchema,
   invalidConditionDataSchema,
 } from "./api/field";
@@ -24,11 +26,26 @@ export {
   type BreadcrumbEntry,
   type Item,
   type ItemDeletePreview,
+  type ItemListEntry,
+  type ItemSearchEntry,
   type ItemSearchResult,
   type ItemSearchSort,
+  type ItemCreateInput,
+  itemCreateInputSchema,
   type ItemSummary,
   SEARCH_PAGE_SIZE_MAX,
 } from "./api/item";
+export {
+  compareGuests,
+  type Guest,
+  guestNameKey,
+  guestNameSchema,
+  type GuestMergeInput,
+  type GuestRenameInput,
+  type GuestUpsertInput,
+  guestUpsertInputSchema,
+} from "./api/guest";
+export { clientIdSchema, idConflict, isConnectionFailure, type RejectionKind, rejectionKind } from "./api/offline";
 export type { OverallRating, OverallVerdict, RatingFieldValues } from "./api/rating";
 export {
   type AttributeConfig,
@@ -37,14 +54,21 @@ export {
   attributeFieldSchema,
   type ChoiceOption,
   type Field,
+  type FieldForm,
+  fieldFormSchema,
   type FieldKind,
   fieldNameSchema,
   fieldSchema,
   type FieldValue,
   type FieldValueResult,
   fieldValueSchema,
+  type ObservationConfig,
+  observationConfigSchema,
+  type ObservationField,
+  observationFieldSchema,
   type RatingField,
   ratingFieldSchema,
+  ratingFieldsOn,
   validateFieldValue,
 } from "./field";
 export {
@@ -74,6 +98,50 @@ export {
   toUnitInterval,
 } from "./rating-scale";
 export { defaultVerdict, type Verdict } from "./verdict";
+export {
+  childAverageShare,
+  defaultItemValueSource,
+  type ItemValue,
+  type ItemValueChild,
+  type ItemValueInput,
+  type ItemValueInputs,
+  itemValueInputsSchema,
+  itemValue,
+  itemValueSchema,
+  type ItemValueSession,
+  itemValueSessionSchema,
+  type ItemValueSource,
+  itemValueSourceSchema,
+} from "./item-value";
+export {
+  type SessionForm,
+  sessionFormFields,
+  type SessionFormMode,
+  sessionFormModeSchema,
+  sessionFormSchema,
+  sessionVerdictOf,
+} from "./session-form";
+export {
+  compareSessions,
+  type ParticipantPerson,
+  participantPersonId,
+  type ParticipantPersonInput,
+  type Session,
+  type SessionParticipant,
+  type SessionMoment,
+  type SessionParticipantInput,
+  sessionParticipantInputSchema,
+  type SessionSaveInput,
+  type SessionStats,
+  sessionDateSchema,
+  sessionTimeSchema,
+} from "./api/session";
+export {
+  type SessionContext,
+  type SessionIssue,
+  type SessionValidation,
+  validateSession,
+} from "./session";
 export {
   type ConditionLoop,
   type ConditionReference,

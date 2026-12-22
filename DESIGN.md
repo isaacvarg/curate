@@ -354,6 +354,18 @@ components:
     typography: "{typography.micro}"
     rounded: "{rounded.pill}"
     height: 22px
+  sync-status-badge:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink-muted}"
+    typography: "{typography.micro}"
+    rounded: "{rounded.pill}"
+    height: 22px
+  sync-status-badge-dark:
+    backgroundColor: "{colors.surface-dark}"
+    textColor: "{colors.ink-muted-dark}"
+    typography: "{typography.micro}"
+    rounded: "{rounded.pill}"
+    height: 22px
   choice-chip:
     backgroundColor: "{colors.ground}"
     textColor: "{colors.ink}"
@@ -1002,6 +1014,7 @@ The densest screen, and it has to stay calm.
 - **List rows** inside a card are at least 60pt tall, with a chevron at the right. An Expansion row leads with a thumbnail.
 - **Recent Sessions** lead with a placement circle (`placement-circle`, 40pt). It shows "1st" in `-text` on `-tint`, or sunk and muted ink for other places.
 - **Journal Session tiles** are sunk wells holding the Item name, read-only stars and the time.
+- **Sync status.** A row for something changed on the phone that the server doesn't have yet carries a small outlined pill under its title (`sync-status-badge`, with a `line` hairline so it shows on the row's surface), reading "Not yet synced", "On hold" or "Needs attention". The words carry the state; it never relies on colour.
 
 ### Buttons, tabs and the dock
 

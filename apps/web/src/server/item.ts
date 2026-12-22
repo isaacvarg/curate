@@ -5,9 +5,10 @@ import {
   type Field,
   type FieldValue,
   type ItemDeletePreview,
+  type ItemSearchEntry,
   type ItemSearchSort,
-  type ItemSummary,
   type ItemValues,
+  itemValue,
   type RatingValue,
   toUnitInterval,
   validateExpression,
@@ -20,8 +21,10 @@ import { findMemberCollection, findMemberItem, memberOf } from "./access";
 import { prisma } from "./db";
 import { authed } from "./orpc";
 import { attributeValuesOf, expressionLevelOf, type FieldRow, toField } from "./field";
+import { itemValueInputsOf, itemValuesOf } from "./item-value";
 import { lockCollection, lockLevelForValueWrite, overallVerdictScaleOf } from "./level";
-import { ownOverallRating, ownOverallRatingSelect, ownOverallVerdict, ownOverallVerdictSelect } from "./rating";
+import { ownOverallRating, ownOverallRatingSelect, ownOverallVerdict, ownOverallVerdictSelect, verdictOf } from "./rating";
+import { noSessions, sessionStatsOf } from "./session";
 
 const itemSummarySelect = { id: true, name: true, levelId: true, parentId: true } as const;
 
@@ -68,8 +71,9 @@ type SearchErrors = Parameters<Parameters<typeof authed.item.search.handler>[0]>
 
 // Every search is computed from the same values the shared evaluator reads
 // (ADR 0002), so a filter can never disagree with a client that evaluates it:
-// load the Level's Items with their Attributes and the caller's own Rating
-// values, hide the values of hidden fields, evaluate, sort, then page.
+// load the Level's Items with their Attributes, the caller's own Rating
+// values and each Item's value, hide the values of hidden fields, evaluate,
+// sort, then page.
 async function searchItems(
   db: Prisma.TransactionClient,
   input: { collectionId: string; levelId: string; filter?: unknown; sort?: ItemSearchSort; limit: number; offset: number },
@@ -118,13 +122,17 @@ async function searchItems(
     orderBy: itemOrder,
   });
 
-  const matches: { summary: ItemSummary; key: SortKey }[] = [];
+  const stats = await sessionStatsOf(db, rows.map((row) => row.id));
+  const itemValues = await itemValuesOf(db, input.collectionId, rows.map((row) => row.id), userId);
+  const matches: { summary: ItemSearchEntry; key: SortKey }[] = [];
   for (const row of rows) {
     const [own] = row.overallRatings;
+    const value = itemValues.get(row.id) ?? null;
     const values: ItemValues = {
       attributes: Object.fromEntries(row.attributeValues.map((v) => [v.fieldId, v.value as FieldValue])),
       ratings: Object.fromEntries((own?.values ?? []).map((v) => [v.fieldId, (v.valueLabel ?? v.valueNumber) as RatingValue])),
-      ...((own?.verdictLabel ?? own?.verdictNumber) != null ? { verdict: (own?.verdictLabel ?? own?.verdictNumber) as RatingValue } : {}),
+      ...(own && verdictOf(own) !== null ? { verdict: verdictOf(own) as RatingValue } : {}),
+      ...(value !== null ? { itemValue: value.display } : {}),
     };
     // A value in a hidden field is as good as not entered.
     const visible = visibleValues(level, values);
@@ -133,6 +141,7 @@ async function searchItems(
     let key: SortKey;
     if (sort?.by === "name") key = row.name.toLowerCase();
     else if (sort?.by === "verdict") key = visible.verdict === undefined ? undefined : toUnitInterval(verdictScale, visible.verdict);
+    else if (sort?.by === "value") key = value?.unit;
     else if (sortField) {
       const value = visible.attributes[sortField.id];
       key = typeof value === "number" || typeof value === "string" ? value : undefined;
@@ -144,6 +153,8 @@ async function searchItems(
         levelId: row.levelId,
         parentId: row.parentId,
         overallRating: ownOverallVerdict(row.overallRatings),
+        ...(stats.get(row.id) ?? noSessions),
+        value,
       },
       key,
     });
@@ -182,6 +193,28 @@ export const item = {
       // The Collection lock keeps level.removeDeepest from removing the Level
       // between this check and the insert.
       if (!(await lockCollection(tx, input.collectionId, context.user.id))) throw errors.NOT_FOUND();
+
+      // A replay of a create made offline: the Item is already there, so
+      // return it as it is now. The Collection lock makes concurrent replays
+      // into one Collection wait for each other. The same id anywhere else is
+      // a different Item, perhaps another User's, so it's neither returned nor
+      // changed.
+      if (input.id !== undefined) {
+        const existing = await tx.item.findUnique({
+          where: { id: input.id },
+          select: { ...itemSummaryFor(context.user.id), collectionId: true },
+        });
+        if (existing) {
+          const { collectionId, ...summary } = existing;
+          const samePlace =
+            collectionId === input.collectionId &&
+            summary.levelId === input.levelId &&
+            summary.parentId === (input.parentId ?? null);
+          if (!samePlace) throw errors.ID_CONFLICT();
+          return withOverallVerdict(summary);
+        }
+      }
+
       const level = await tx.level.findFirst({ where: { id: input.levelId, collectionId: input.collectionId } });
       if (!level) throw errors.INVALID_STRUCTURE();
 
@@ -206,6 +239,7 @@ export const item = {
 
       const created = await tx.item.create({
         data: {
+          id: input.id,
           collectionId: input.collectionId,
           levelId: level.id,
           levelPosition: level.position,
@@ -236,7 +270,8 @@ export const item = {
       select: itemSummaryFor(context.user.id),
       orderBy: itemOrder,
     });
-    return rows.map(withOverallVerdict);
+    const values = await itemValuesOf(prisma, collection.id, rows.map((row) => row.id), context.user.id);
+    return rows.map((row) => ({ ...withOverallVerdict(row), value: values.get(row.id) ?? null }));
   }),
 
   get: authed.item.get.handler(async ({ input, context, errors }) => {
@@ -261,6 +296,7 @@ export const item = {
         // A hidden Rating field's value reads as absent, though it stays stored.
         const fields = visibleFields(level, { attributes, ratings: own?.fields ?? {} });
         const shown = new Set(fields.map((f) => f.id));
+        const valueInput = await itemValueInputsOf(tx, item.collectionId, item.id, context.user.id);
         return {
           ...item,
           overallRating: own && {
@@ -269,8 +305,11 @@ export const item = {
           },
           breadcrumb: await breadcrumbOf(tx, item.parentId),
           childCount: _count.children,
+          ...((await sessionStatsOf(tx, [item.id])).get(item.id) ?? noSessions),
+          value: itemValue(valueInput.source, valueInput),
           attributes,
           fields,
+          valueInput,
         };
       },
       { isolationLevel: "RepeatableRead" },
@@ -360,9 +399,9 @@ export const item = {
       await tx.$queryRaw`select id from item where id = ${found.id} for update`;
       if (!input.confirmed) {
         const preview = await deletePreviewOf(tx, found.id);
-        if (preview.descendantCount > 0) throw errors.CONFIRMATION_REQUIRED({ data: preview });
+        if (preview.descendantCount > 0 || preview.sessionCount > 0) throw errors.CONFIRMATION_REQUIRED({ data: preview });
       }
-      // Descendants and Overall Ratings cascade.
+      // Descendants, Overall Ratings and Sessions cascade.
       await tx.item.delete({ where: { id: found.id } });
     });
   }),
@@ -379,6 +418,8 @@ async function deletePreviewOf(db: Prisma.TransactionClient, itemId: string): Pr
     descendantIds.push(...parentIds);
   }
   // Every Collection Member's, since all of them go with the Items.
-  const overallRatingCount = await db.overallRating.count({ where: { itemId: { in: [itemId, ...descendantIds] } } });
-  return { descendantCount: descendantIds.length, overallRatingCount };
+  const itemIds = [itemId, ...descendantIds];
+  const overallRatingCount = await db.overallRating.count({ where: { itemId: { in: itemIds } } });
+  const sessionCount = await db.session.count({ where: { itemId: { in: itemIds } } });
+  return { descendantCount: descendantIds.length, overallRatingCount, sessionCount };
 }

@@ -7,6 +7,7 @@ import { Button, ErrorText, Hint, Loading, Section } from "@/components/ui";
 import { api, orpc, queryClient } from "@/lib/api";
 import { conditionProblem } from "@/lib/condition-builder";
 import { errorMessage } from "@/lib/errors";
+import { isUnavailableOffline } from "@/lib/query-cache";
 
 // A saved Field's condition: "only show this when …". It saves on its own, apart from the field's
 // other settings, through setCondition and clearCondition. A tree the builder can't show stays
@@ -27,7 +28,7 @@ export function FieldCondition({ levelId, field }: { levelId: string; field: Fie
   });
   const clear = useMutation({ mutationFn: () => api.field.clearCondition({ id: field.id }), onSuccess: refresh });
 
-  if (!fields.data) return <Section title="Condition">{fields.error ? <ErrorText>Couldn't load the Level's fields.</ErrorText> : <Loading />}</Section>;
+  if (!fields.data) return <Section title="Condition">{fields.error ? <ErrorText>Couldn't load the Level's fields.</ErrorText> : <Loading offline={isUnavailableOffline(fields)} />}</Section>;
 
   const error = save.error ?? clear.error;
   const message =

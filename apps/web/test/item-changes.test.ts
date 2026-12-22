@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/server/db";
 import { createTestClient, createTestUser } from "./harness";
@@ -39,6 +40,19 @@ async function tvCollection() {
   return { client, member, collection, items: { wire, succession, s1, s2, s1e1, s1e2, s2e1 } };
 }
 
+// Logs a Session of the Item with nobody in it.
+function logSession(client: Awaited<ReturnType<typeof signedIn>>, itemId: string) {
+  return client.session.save({
+    id: randomUUID(),
+    itemId,
+    occurredOn: "2026-12-19",
+    occurredAt: null,
+    notes: "",
+    usedItemIds: [],
+    participants: [],
+  });
+}
+
 describe("item.rename", () => {
   it("updates the Item's name", async () => {
     const { client, items } = await tvCollection();
@@ -74,6 +88,7 @@ describe("item.deletePreview", () => {
     expect(await client.item.deletePreview({ id: items.wire.id })).toEqual({
       descendantCount: 5,
       overallRatingCount: 5,
+      sessionCount: 0,
     });
   });
 
@@ -83,6 +98,7 @@ describe("item.deletePreview", () => {
     expect(await client.item.deletePreview({ id: items.s1.id })).toEqual({
       descendantCount: 2,
       overallRatingCount: 2,
+      sessionCount: 0,
     });
   });
 
@@ -92,7 +108,19 @@ describe("item.deletePreview", () => {
     expect(await client.item.deletePreview({ id: items.s1e1.id })).toEqual({
       descendantCount: 0,
       overallRatingCount: 1,
+      sessionCount: 0,
     });
+  });
+
+  it("counts every Collection Member's Sessions of the Item and its descendants", async () => {
+    const { client, member, items } = await tvCollection();
+    await logSession(client, items.s1.id);
+    await logSession(client, items.s1e1.id);
+    await logSession(member, items.s1e2.id);
+    await logSession(client, items.s2.id);
+
+    expect(await client.item.deletePreview({ id: items.s1.id })).toMatchObject({ sessionCount: 3 });
+    expect(await client.item.deletePreview({ id: items.s1e1.id })).toMatchObject({ descendantCount: 0, sessionCount: 1 });
   });
 });
 
@@ -112,8 +140,22 @@ describe("item.delete", () => {
     await expect(client.item.delete({ id: items.wire.id })).rejects.toMatchObject({
       code: "CONFIRMATION_REQUIRED",
       defined: true,
-      data: { descendantCount: 5, overallRatingCount: 5 },
+      data: { descendantCount: 5, overallRatingCount: 5, sessionCount: 0 },
     });
+  });
+
+  it("asks for confirmation before deleting an Item with Sessions, even with no children", async () => {
+    const { client, items } = await tvCollection();
+    await logSession(client, items.s1e1.id);
+
+    await expect(client.item.delete({ id: items.s1e1.id })).rejects.toMatchObject({
+      code: "CONFIRMATION_REQUIRED",
+      data: { descendantCount: 0, overallRatingCount: 1, sessionCount: 1 },
+    });
+    expect(await client.item.get({ id: items.s1e1.id })).toMatchObject({ sessionCount: 1 });
+
+    await client.item.delete({ id: items.s1e1.id, confirmed: true });
+    await expect(client.item.get({ id: items.s1e1.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
   it("without the cascade confirmation changes nothing", async () => {

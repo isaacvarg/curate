@@ -22,6 +22,10 @@ model User {
   accounts              Account[]
   collectionMemberships CollectionMember[]
   overallRatings        OverallRating[]
+  loggedSessions        Session[]
+  sessionParticipations SessionParticipant[]
+  guests                Guest[]
+  mergedGuests          MergedGuest[]
 
   @@map("user")
 }
@@ -78,15 +82,29 @@ model Verification {
 // A Collection has no owner column: who may see or change it is decided only
 // by its CollectionMember rows, so households can add members later.
 model Collection {
-  id        String             @id @default(uuid(7))
-  name      String
-  createdAt DateTime           @default(now())
-  updatedAt DateTime           @updatedAt
-  members   CollectionMember[]
-  levels    Level[]
-  items     Item[]
+  id              String             @id @default(uuid(7))
+  name            String
+  // Which value represents an Item in lists, sorting and filters.
+  itemValueSource ItemValueSource    @default(overallThenSessionAverage)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  members         CollectionMember[]
+  levels          Level[]
+  items           Item[]
 
   @@map("collection")
+}
+
+// See `itemValueSourceSchema` in @repo/shared.
+enum ItemValueSource {
+  overallThenSessionAverage
+  overall
+  sessionAverage
+  latestSession
+  participantAverage
+  childAverage
+
+  @@map("item_value_source")
 }
 
 enum CollectionMemberRole {
@@ -111,8 +129,7 @@ model CollectionMember {
 }
 
 // Positions are contiguous from 0 (the top Level). The overallVerdict columns
-// hold its Overall Verdict, named so a Session rating's Verdict can sit beside
-// it later.
+// hold its Overall Verdict, and the sessionVerdict columns its Session Verdict.
 model Level {
   id                  String     @id @default(uuid(7))
   collectionId        String
@@ -122,6 +139,13 @@ model Level {
   overallVerdictName  String
   // A RatingScale from @repo/shared, parsed with its schema when read.
   overallVerdictScale Json
+  // How Sessions at this Level are rated. In "own" mode the Session Verdict
+  // below is used; it is kept when switching back to "sameAsOverall" (hand-
+  // written CHECK level_session_verdict_check: both set or neither, and set
+  // in "own" mode). Its scale is a RatingScale, as for the Overall Verdict.
+  sessionFormMode     SessionFormMode @default(sameAsOverall)
+  sessionVerdictName  String?
+  sessionVerdictScale Json?
   createdAt           DateTime   @default(now())
   updatedAt           DateTime   @updatedAt
   items               Item[]
@@ -158,6 +182,8 @@ model Item {
   children            Item[]           @relation("ItemChildren")
   overallRatings      OverallRating[]
   attributeValues     AttributeValue[]
+  sessions            Session[]
+  usedInSessions      SessionUsedItem[]
   name                String
   // Items are listed by this. It defaults to creation order, so Episode 2
   // never comes before Episode 1; bulk creation of numbered children (a
@@ -167,6 +193,9 @@ model Item {
   updatedAt           DateTime         @updatedAt
 
   @@unique([id, collectionId, levelPosition])
+  // Target of SessionUsedItem's composite foreign key, so the database checks
+  // that a used Item is a direct child of the Session's Item.
+  @@unique([id, parentId])
   // Target of AttributeValue's composite foreign key, so the database checks
   // that a value sits on an Item at its Field's Level.
   @@unique([id, levelId])
@@ -226,8 +255,27 @@ model OverallRatingValue {
 enum FieldKind {
   attribute
   rating
+  observation
 
   @@map("field_kind")
+}
+
+// Whether a Level's Session form mirrors its Overall Rating (Overall Verdict
+// and overall Rating fields) or has its own Session Verdict and session Rating
+// fields. Observations are on the Session form either way.
+enum SessionFormMode {
+  sameAsOverall
+  own
+
+  @@map("session_form_mode")
+}
+
+// Which form a Rating field or an Observation is asked on.
+enum FieldForm {
+  overall
+  session
+
+  @@map("field_form")
 }
 
 // A configurable field at a Level (FR-2.x). Positions run contiguously from 0
@@ -235,12 +283,16 @@ enum FieldKind {
 // attribute, parsed with its schema when read; the type is part of that
 // config, and is locked once any Item has a value (see field.updateConfig).
 // For a rating, `config` is its RatingScale, locked once any User has a value
-// (see field.updateScale).
+// (see field.updateScale). For an observation, `config` is an
+// ObservationConfig from @repo/shared.
+// `form` is null exactly for an attribute, and session for an observation
+// (hand-written CHECK field_form_check).
 model Field {
   id              String               @id @default(uuid(7))
   levelId         String
   level           Level                @relation(fields: [levelId], references: [id], onDelete: Cascade)
   kind            FieldKind
+  form            FieldForm?
   name            String
   position        Int
   config          Json
@@ -251,6 +303,7 @@ model Field {
   updatedAt       DateTime             @updatedAt
   attributeValues AttributeValue[]
   ratingValues    OverallRatingValue[]
+  sessionValues   SessionParticipantValue[]
 
   // Target of AttributeValue's composite foreign key.
   @@unique([id, levelId])
@@ -278,4 +331,133 @@ model AttributeValue {
   @@unique([itemId, fieldId])
   @@index([fieldId])
   @@map("attribute_value")
+}
+
+// Sessions (spec #5). The table isn't "session": Better Auth's AuthSession has
+// that name.
+
+// A logged occurrence of experiencing an Item. The id is generated on the
+// phone, so a save replayed after a dropped connection finds the same row
+// (session.save replaces it whole). occurredOn and occurredAt are the day and
+// optional time the phone showed, with no time zone.
+model Session {
+  id          String            @id
+  itemId      String
+  item        Item              @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  loggedById  String
+  loggedBy    User              @relation(fields: [loggedById], references: [id], onDelete: Cascade)
+  occurredOn  DateTime          @db.Date
+  occurredAt  DateTime?         @db.Time(0)
+  notes       String            @default("")
+  // Goes up by one with each save that changes something.
+  revision    Int               @default(1)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  usedItems   SessionUsedItem[]
+  participants SessionParticipant[]
+
+  // Target of SessionUsedItem's composite foreign key.
+  @@unique([id, itemId])
+  @@index([itemId, occurredOn])
+  @@index([loggedById])
+  @@map("item_session")
+}
+
+// A direct child Item used alongside the Session's Item, such as an
+// expansion. parentId is a copy of the Session's Item, which the two composite
+// foreign keys force to be the used Item's parent.
+model SessionUsedItem {
+  sessionId String
+  session   Session  @relation(fields: [sessionId, parentId], references: [id, itemId], onDelete: Cascade)
+  itemId    String
+  item      Item     @relation(fields: [itemId, parentId], references: [id, parentId], onDelete: Cascade)
+  parentId  String
+  createdAt DateTime @default(now())
+
+  @@id([sessionId, itemId])
+  @@index([itemId])
+  @@map("session_used_item")
+}
+
+// A named person who isn't a User, in its owner's reusable list and seen only
+// by them. The id is generated on the phone. nameKey is guestNameKey(name)
+// from @repo/shared, so an owner's Guest names are unique ignoring case.
+model Guest {
+  id           String               @id
+  ownerId      String
+  owner        User                 @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name         String
+  nameKey      String
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+  participants SessionParticipant[]
+  mergedFrom   MergedGuest[]
+
+  @@unique([ownerId, nameKey])
+  @@map("guest")
+}
+
+// A Guest merged into another. Its id is never used again: a write of it
+// queued on the phone before the merge is refused, naming the Guest it went
+// into. When that Guest is merged in turn, targetId moves on with it; when
+// it's deleted, this goes too.
+model MergedGuest {
+  id       String @id
+  ownerId  String
+  owner    User   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  targetId String
+  target   Guest  @relation(fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@index([targetId])
+  @@map("merged_guest")
+}
+
+// A person taking part in a Session, with what they recorded on the Level's
+// Session form. The id is generated on the phone. Exactly one of userId and
+// guestId is set (hand-written CHECK session_participant_person_check). In
+// this slice the only User who takes part is the logger, and a Guest is one of
+// the logger's own.
+model SessionParticipant {
+  id            String                    @id
+  sessionId     String
+  session       Session                   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  userId        String?
+  user          User?                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // NoAction, checked at the end of the statement: a Guest in a Session can't
+  // be deleted on its own, but deleting its owner (whose Sessions go too)
+  // still works.
+  guestId       String?
+  guest         Guest?                    @relation(fields: [guestId], references: [id], onDelete: NoAction)
+  // The order the save listed them in.
+  position      Int
+  // On the Session form's Verdict scale: the Session Verdict's in "own" mode,
+  // else the Overall Verdict's. At most one is set (hand-written CHECK
+  // session_participant_verdict_check), and neither when there's no Verdict.
+  verdictNumber Float?
+  verdictLabel  String?
+  notes         String                    @default("")
+  values        SessionParticipantValue[]
+  createdAt     DateTime                  @default(now())
+  updatedAt     DateTime                  @updatedAt
+
+  @@unique([sessionId, userId])
+  @@unique([sessionId, guestId])
+  @@index([userId])
+  @@index([guestId])
+  @@map("session_participant")
+}
+
+// A Participant's value for one Rating field or Observation, as the shared
+// field value rules give it (a number or label, text, one option id, or
+// several).
+model SessionParticipantValue {
+  participantId String
+  participant   SessionParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  fieldId       String
+  field         Field              @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  value         Json
+
+  @@id([participantId, fieldId])
+  @@index([fieldId])
+  @@map("session_participant_value")
 }

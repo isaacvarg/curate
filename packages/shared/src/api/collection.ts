@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { itemValueSourceSchema } from "../item-value";
 import { ratingScaleSchema } from "../rating-scale";
+import { sessionFormSchema } from "../session-form";
 
 // The single Level a flat Collection (beer, tinned fish) gets when no Level
 // names are given.
@@ -20,6 +22,7 @@ export const levelSchema = z.object({
   name: z.string(),
   position: z.number().int(),
   overallVerdict: z.object({ name: z.string(), scale: ratingScaleSchema }),
+  sessionForm: sessionFormSchema,
 });
 
 // Only "owner" for now; the household slice adds more roles.
@@ -36,11 +39,15 @@ export const collectionSchema = z.object({
   // Top Level first.
   levels: z.array(levelSchema),
   members: z.array(collectionMemberSchema),
+  // Which value represents each of its Items (see `itemValue`).
+  itemValueSource: itemValueSourceSchema,
 });
 
 export const collectionGetInputSchema = z.object({ id: z.string() });
 
 export const collectionRenameInputSchema = z.object({ id: z.string(), name: shortNameSchema });
+
+export const collectionSetItemValueSourceInputSchema = z.object({ id: z.string(), source: itemValueSourceSchema });
 
 // What deleting a Collection would remove. Overall Ratings are every
 // Collection Member's, not just the caller's.

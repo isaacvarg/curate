@@ -7,6 +7,7 @@ import {
   collectionGetInputSchema,
   collectionRenameInputSchema,
   collectionSchema,
+  collectionSetItemValueSourceInputSchema,
   collectionSummarySchema,
   levelSchema,
 } from "./collection";
@@ -32,6 +33,7 @@ import {
   itemDeleteInputSchema,
   itemDeletePreviewSchema,
   itemGetInputSchema,
+  itemListEntrySchema,
   itemListInputSchema,
   itemRenameInputSchema,
   itemSchema,
@@ -44,9 +46,28 @@ import {
   levelAppendDeepestInputSchema,
   levelRemoveDeepestInputSchema,
   levelRenameInputSchema,
+  levelSetSessionFormModeInputSchema,
+  levelUpdateSessionVerdictInputSchema,
   levelUpdateVerdictInputSchema,
 } from "./level";
+import {
+  guestIdInputSchema,
+  guestMergeInputSchema,
+  guestRenameInputSchema,
+  guestSchema,
+  guestUpsertInputSchema,
+} from "./guest";
+import { idConflict } from "./offline";
 import { overallRatingSchema, ratingClearOverallInputSchema, ratingSetOverallInputSchema } from "./rating";
+import {
+  participantPersonSchema,
+  sessionDefaultParticipantsInputSchema,
+  sessionIdInputSchema,
+  sessionListForItemInputSchema,
+  sessionSaveInputSchema,
+  sessionSchema,
+} from "./session";
+import { sessionIssueSchema } from "../session";
 
 // Every non-auth procedure requires a signed-in User and can fail with
 // UNAUTHORIZED, so all of them start from this base.
@@ -75,6 +96,15 @@ const levelNotFound = { NOT_FOUND: { message: "Level not found." } } as const;
 // outside its range, off its step, not one of its labels, or the wrong kind.
 const valueOutOfScale = {
   VALUE_OUT_OF_SCALE: { message: "That value isn't on this Verdict's scale." },
+} as const;
+
+// A Verdict scale change refused because values on that scale exist; the
+// count is of Overall Ratings and Participants with a Verdict on it.
+const verdictScaleLocked = {
+  SCALE_LOCKED: {
+    message: "This scale is locked because Items at this Level already have ratings.",
+    data: z.object({ ratingCount: z.number().int() }),
+  },
 } as const;
 
 // A Field in a Collection the caller isn't a member of reads as missing too.
@@ -129,6 +159,21 @@ const fieldInUse = {
   },
 } as const;
 
+// A Session the caller can't see reads the same as a missing one.
+// Another of the caller's Guests has this name, ignoring case
+// (`guestNameKey`). The data names it, so the phone can pick it instead.
+const guestNameTaken = {
+  GUEST_NAME_TAKEN: {
+    message: "You already have a Guest with that name.",
+    data: z.object({ guestId: z.string() }),
+  },
+} as const;
+
+// Another User's Guest reads the same as a missing one, so ids reveal nothing.
+const guestNotFound = { NOT_FOUND: { message: "Guest not found." } } as const;
+
+const sessionNotFound = { NOT_FOUND: { message: "Session not found." } } as const;
+
 export const userSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -147,6 +192,12 @@ export const contract = {
     list: authed.output(z.array(collectionSummarySchema)),
     get: authed.errors(collectionNotFound).input(collectionGetInputSchema).output(collectionSchema),
     rename: authed.errors(collectionNotFound).input(collectionRenameInputSchema).output(collectionSummarySchema),
+    // Chooses which value represents the Collection's Items for every
+    // Collection Member. Setting the current source changes nothing.
+    setItemValueSource: authed
+      .errors(collectionNotFound)
+      .input(collectionSetItemValueSourceInputSchema)
+      .output(collectionSchema),
     deletePreview: authed
       .errors(collectionNotFound)
       .input(collectionGetInputSchema)
@@ -178,23 +229,50 @@ export const contract = {
       .input(levelRemoveDeepestInputSchema)
       .output(z.void()),
     // Renaming is always allowed. A scale change (including a change of kind)
-    // is refused while anyone has an Overall Rating at the Level, so stored
-    // raw values are never reinterpreted on a different scale.
+    // is refused while anyone has an Overall Rating with a Verdict at the
+    // Level, or, in the "sameAsOverall" Session form, a Participant has a
+    // Verdict, so stored raw values are never reinterpreted on a different
+    // scale.
     updateVerdict: authed
+      .errors({ ...levelNotFound, ...verdictScaleLocked })
+      .input(levelUpdateVerdictInputSchema)
+      .output(levelSchema),
+    // The first switch to "own" gives the Level a Session Verdict copied from
+    // its Overall Verdict. Switching back to "sameAsOverall" keeps that Session
+    // Verdict and the session Rating fields, unused, for a later switch back.
+    // Setting the current mode changes nothing. Switching is refused once any
+    // Session at the Level has a Participant with a Verdict or field value,
+    // so they are never read on another form.
+    setSessionFormMode: authed
       .errors({
         ...levelNotFound,
-        SCALE_LOCKED: {
-          message: "This scale is locked because Items at this Level already have ratings.",
-          data: z.object({ ratingCount: z.number().int() }),
+        SESSION_FORM_LOCKED: {
+          message: "The Session form is locked because Sessions at this Level already have values.",
+          data: z.object({ sessionCount: z.number().int() }),
         },
       })
-      .input(levelUpdateVerdictInputSchema)
+      .input(levelSetSessionFormModeInputSchema)
+      .output(levelSchema),
+    // Renames and/or rescales the Session Verdict, under the same scale rules
+    // as the Overall Verdict: a scale change is refused once any Participant
+    // has a Session Verdict. Only a Level with its own Session form has one
+    // to change.
+    updateSessionVerdict: authed
+      .errors({
+        ...levelNotFound,
+        ...verdictScaleLocked,
+        SAME_AS_OVERALL: {
+          message: "This Level's Session form is the same as Overall. Give it its own form first.",
+        },
+      })
+      .input(levelUpdateSessionVerdictInputSchema)
       .output(levelSchema),
   },
   field: {
-    // Adds an Attribute (with its type `config`) or a Rating field (with its
-    // `scale`) after the Level's last Field. Option ids are minted by the
-    // server.
+    // Adds an Attribute (with its type `config`), a Rating field (with its
+    // `scale` and `form`, overall by default) or an Observation (`kind`
+    // "observation", with its `config`, on the session form) after the Level's
+    // last Field. Option ids are minted by the server.
     create: authed.errors({ ...levelNotFound, ...invalidOptions }).input(fieldCreateInputSchema).output(fieldSchema),
     rename: authed.errors(fieldNotFound).input(fieldRenameInputSchema).output(fieldSchema),
     // `ids` must list every Field at the Level exactly once.
@@ -205,19 +283,21 @@ export const contract = {
       })
       .input(fieldReorderInputSchema)
       .output(fieldSchema.array()),
-    // Replaces an Attribute's type configuration. Changing the type is refused once any
-    // Item has a value; within a type, the new unit, bounds and options must
-    // still allow every stored value, and options values use can't be dropped
-    // here.
+    // Replaces an Attribute's or an Observation's type configuration (an
+    // Attribute's for an Attribute, an Observation's for an Observation, else
+    // WRONG_KIND). Changing the type (or an Observation's scale) is refused
+    // once any Item or Participant has a value; within a type, the new unit,
+    // bounds and options must still allow every stored value, and options
+    // values use can't be dropped here.
     updateConfig: authed
       .errors({
         ...fieldNotFound,
         TYPE_LOCKED: {
-          message: "The type is locked because Items already have values for this Attribute.",
+          message: "The type is locked because values already exist for this field.",
           data: z.object({ valueCount: z.number().int() }),
         },
         CONFIG_CONFLICTS_WITH_VALUES: {
-          message: "That change would leave values outside the Attribute's bounds or options.",
+          message: "That change would leave values outside the field's bounds or options.",
           data: z.object({ conflictCount: z.number().int() }),
         },
         ...invalidOptions,
@@ -226,13 +306,14 @@ export const contract = {
       })
       .input(fieldUpdateConfigInputSchema)
       .output(fieldSchema),
-    // Replaces a Rating field's scale. Refused once anyone has a value for it,
-    // so stored values are never reinterpreted on a different scale.
+    // Replaces a Rating field's scale. Refused once anyone has a value for it
+    // (in an Overall Rating or as a Participant), so stored values are never
+    // reinterpreted on a different scale.
     updateScale: authed
       .errors({
         ...fieldNotFound,
         SCALE_LOCKED: {
-          message: "This scale is locked because Items already have values for this Rating field.",
+          message: "This scale is locked because values already exist for this Rating field.",
           data: z.object({ valueCount: z.number().int() }),
         },
         ...wrongKind,
@@ -284,8 +365,11 @@ export const contract = {
     list: authed.errors(levelNotFound).input(fieldListInputSchema).output(fieldSchema.array()),
   },
   item: {
+    // With an `id` (generated on the phone), replaying the create returns the
+    // Item it made, as it is now. An id already used elsewhere fails with
+    // ID_CONFLICT.
     create: authed
-      .errors({ ...collectionNotFound, ...invalidStructure })
+      .errors({ ...collectionNotFound, ...invalidStructure, ...idConflict })
       .input(itemCreateInputSchema)
       .output(itemSummarySchema),
     // In sort key order (creation order by default). A parent outside the
@@ -293,7 +377,7 @@ export const contract = {
     list: authed
       .errors({ NOT_FOUND: { message: "Collection or parent Item not found." } })
       .input(itemListInputSchema)
-      .output(itemSummarySchema.array()),
+      .output(itemListEntrySchema.array()),
     // Items at one Level across the Collection, filtered and sorted, a page at
     // a time. The filter and sort read only the caller's own opinions; a value
     // in a hidden field counts as not set. Items with no value to sort by come
@@ -327,9 +411,10 @@ export const contract = {
       .input(itemSetAttributesInputSchema)
       .output(attributeValuesSchema),
     deletePreview: authed.errors(itemNotFound).input(itemGetInputSchema).output(itemDeletePreviewSchema),
-    // An Item with no children is deleted straight away. One with children
-    // needs `confirmed`, so a whole Show can't be wiped by accident; then its
-    // descendants and every Collection Member's Overall Ratings go with it.
+    // An Item with no children and no Sessions is deleted straight away. One
+    // with either needs `confirmed`, so a whole Show or a history of Sessions
+    // can't be wiped by accident; then its descendants and every Collection
+    // Member's Overall Ratings and Sessions of them go with it.
     delete: authed
       .errors({ ...itemNotFound, ...confirmationRequired(itemDeletePreviewSchema) })
       .input(itemDeleteInputSchema)
@@ -347,6 +432,94 @@ export const contract = {
     // Leaves the Item unrated by the caller: clears the Verdict and every
     // Rating field value. Clearing an unrated Item succeeds.
     clearOverall: authed.errors(itemNotFound).input(ratingClearOverallInputSchema).output(z.void()),
+  },
+  guest: {
+    // Creates the caller's Guest with this phone-generated id, or renames it
+    // when it's already theirs. Replaying an upsert changes nothing. The id of
+    // another User's Guest fails with ID_CONFLICT, revealing nothing about it.
+    // The id of a Guest the caller merged into another fails with
+    // GUEST_MERGED, naming the Guest they are now, so a write queued before
+    // the merge never brings them back.
+    upsert: authed
+      .errors({
+        ...guestNameTaken,
+        ...idConflict,
+        GUEST_MERGED: {
+          message: "This Guest was merged into another of your Guests.",
+          data: z.object({ targetId: z.string() }),
+        },
+      })
+      .input(guestUpsertInputSchema)
+      .output(guestSchema),
+    // Renames one of the caller's Guests. Their Sessions show the new name.
+    rename: authed.errors({ ...guestNotFound, ...guestNameTaken }).input(guestRenameInputSchema).output(guestSchema),
+    // Makes every Participant who was the source Guest the target, keeping
+    // what they recorded, then removes the source. Returns the target. If
+    // both took part in one Session it fails with the Sessions, unless
+    // `keepTargetValues`: there the target's Participant stays and the
+    // source's goes. Each Session changed gets a new revision.
+    merge: authed
+      .errors({
+        NOT_FOUND: { message: "Guest not found." },
+        GUESTS_SHARE_SESSIONS: {
+          message: "Both Guests are in the same Sessions. Keep the target's values there to merge them.",
+          data: z.object({ sessionIds: z.string().array() }),
+        },
+      })
+      .input(guestMergeInputSchema)
+      .output(guestSchema),
+    // Removes one of the caller's Guests who is in no Session, so no history
+    // is ever orphaned. Deleting a missing Guest (or another User's) succeeds
+    // and changes nothing.
+    delete: authed
+      .errors({
+        GUEST_IN_USE: {
+          message: "This Guest is in Sessions. Merge them into another Guest instead.",
+          data: z.object({ sessionCount: z.number().int() }),
+        },
+      })
+      .input(guestIdInputSchema)
+      .output(z.void()),
+    // The caller's own Guests, by name ignoring case (`compareGuests`). Nobody
+    // else's are ever listed.
+    list: authed.output(guestSchema.array()),
+  },
+  session: {
+    // Creates or replaces the whole Session with this phone-generated id:
+    // every part the save leaves out is removed. A save identical to the
+    // stored Session changes nothing, not even its revision, so replaying one
+    // is safe. Only the User who logged a Session can save it again.
+    save: authed
+      .errors({
+        ...itemNotFound,
+        // Every broken rule, from `validateSession`: used Items, who takes
+        // part, and Participant values against the Level's Session form.
+        INVALID_SESSION: {
+          message: "This Session can't be saved as it is. Check what was used, who took part and their values.",
+          data: z.object({ issues: z.array(sessionIssueSchema) }),
+        },
+        // The Session id is another User's Session, or a Session of another
+        // Item; or a Participant id is already used in another Session.
+        ...idConflict,
+      })
+      .input(sessionSaveInputSchema)
+      .output(sessionSchema),
+    // Succeeds when the Session is already gone, so a replayed delete is safe.
+    // A Session the caller can't delete reads as missing and stays.
+    delete: authed.input(sessionIdInputSchema).output(z.void()),
+    get: authed.errors(sessionNotFound).input(sessionIdInputSchema).output(sessionSchema),
+    // Newest first (`compareSessions`: by day, then time, untimed last within a
+    // day, then when logged), including the Sessions of its parent where the
+    // Item was used.
+    listForItem: authed.errors(itemNotFound).input(sessionListForItemInputSchema).output(sessionSchema.array()),
+    // Who a new Session in the Collection starts with: the people of the
+    // caller's most recent Session there (newest as in listForItem), in their
+    // order, so the usual group is preselected. Empty when that Session had
+    // nobody; null when the caller has logged none there yet.
+    defaultParticipants: authed
+      .errors(collectionNotFound)
+      .input(sessionDefaultParticipantsInputSchema)
+      .output(participantPersonSchema.array().nullable()),
   },
 };
 

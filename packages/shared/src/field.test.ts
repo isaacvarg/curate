@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attributeConfigSchema, type Field, fieldSchema, validateFieldValue } from "./field";
+import { attributeConfigSchema, type Field, fieldSchema, ratingFieldsOn, validateFieldValue } from "./field";
 
 const genre = {
   type: "singleChoice",
@@ -76,6 +76,28 @@ describe("field definitions", () => {
       scale: { kind: "numeric", min: 1, max: 5, step: 1 },
     };
     expect(fieldSchema.safeParse(field).success).toBe(true);
+  });
+
+  it("reads a Rating field stored without a form as on the overall form", () => {
+    const field = { id: "f2", kind: "rating", name: "Plot", position: 1, scale: { kind: "numeric", min: 1, max: 5, step: 1 } };
+    expect(fieldSchema.parse(field)).toMatchObject({ form: "overall" });
+  });
+
+  it("accepts a Rating field on the session form", () => {
+    const field = {
+      id: "f2",
+      kind: "rating",
+      name: "Fun tonight",
+      position: 1,
+      form: "session",
+      scale: { kind: "numeric", min: 1, max: 5, step: 1 },
+    };
+    expect(fieldSchema.parse(field)).toMatchObject({ form: "session" });
+  });
+
+  it("rejects an Attribute with a form, since it belongs to the Item", () => {
+    const field = { id: "f1", kind: "attribute", name: "Genre", position: 0, form: "overall", config: genre };
+    expect(fieldSchema.safeParse(field).success).toBe(false);
   });
 
   it("rejects a Rating field with an invalid scale", () => {
@@ -239,5 +261,97 @@ describe("Rating field value validation", () => {
     expect(validateFieldValue(hype, "🔥🔥").success).toBe(true);
     expect(messageFor(hype, "🔥🔥🔥🔥")).toBe("Pick one of the scale's labels.");
     expect(messageFor(hype, 2)).toBeDefined();
+  });
+});
+
+describe("Observation fields", () => {
+  const descriptors = {
+    type: "multipleChoice",
+    options: [
+      { id: "van", label: "Vanilla" },
+      { id: "oak", label: "Oak" },
+      { id: "smk", label: "Smoke" },
+    ],
+  } as const;
+  const peat = {
+    type: "singleChoice",
+    options: [
+      { id: "none", label: "None" },
+      { id: "heavy", label: "Heavy" },
+    ],
+  } as const;
+  const complexity = { type: "scale", scale: { kind: "numeric", min: 1, max: 5, step: 1 } } as const;
+  const observation = (config: unknown, form: unknown = "session") =>
+    fieldSchema.safeParse({ id: "o1", kind: "observation", name: "Nose", position: 0, form, config });
+  const parsed = (config: unknown) => fieldSchema.parse({ id: "o1", kind: "observation", name: "Nose", position: 0, form: "session", config });
+
+  it.each([
+    ["free text", { type: "text" }],
+    ["single choice", peat],
+    ["multiple choice", descriptors],
+    ["a bounded scale", complexity],
+    ["a bounded label scale", { type: "scale", scale: { kind: "labels", labels: ["Thin", "Rich"] } }],
+  ])("can be %s on the session form", (_, config) => {
+    expect(observation(config).success).toBe(true);
+  });
+
+  it("are on the session form when none is given", () => {
+    expect(fieldSchema.parse({ id: "o1", kind: "observation", name: "Nose", position: 0, config: { type: "text" } })).toMatchObject({
+      form: "session",
+    });
+  });
+
+  it("are rejected on the overall form", () => {
+    expect(observation({ type: "text" }, "overall").success).toBe(false);
+  });
+
+  it.each([
+    ["an Attribute-only type", { type: "number" }],
+    ["an invalid scale", { type: "scale", scale: { kind: "numeric", min: 5, max: 1, step: 1 } }],
+    ["duplicate option ids", { type: "singleChoice", options: [{ id: "a", label: "A" }, { id: "a", label: "B" }] }],
+  ])("reject %s", (_, config) => {
+    expect(observation(config).success).toBe(false);
+  });
+
+  it("take trimmed free text", () => {
+    expect(validateFieldValue(parsed({ type: "text" }), "  sweet, then peat ")).toEqual({ success: true, value: "sweet, then peat" });
+    expect(messageFor(parsed({ type: "text" }), " ")).toBe("Enter text.");
+  });
+
+  it("take one listed option id for single choice", () => {
+    expect(validateFieldValue(parsed(peat), "heavy")).toEqual({ success: true, value: "heavy" });
+    expect(messageFor(parsed(peat), "Heavy")).toBe("Pick one of the listed options.");
+  });
+
+  it("take listed option ids, each once, for multiple choice", () => {
+    expect(validateFieldValue(parsed(descriptors), ["van", "oak", "smk"])).toEqual({ success: true, value: ["van", "oak", "smk"] });
+    expect(messageFor(parsed(descriptors), ["van", "van"])).toBe("Each option can be picked only once.");
+    expect(messageFor(parsed(descriptors), ["peach"])).toBe("Pick only the listed options.");
+  });
+
+  it("take a value on their scale", () => {
+    expect(validateFieldValue(parsed(complexity), 3)).toEqual({ success: true, value: 3 });
+    expect(messageFor(parsed(complexity), 6)).toBe("Must be at most 5.");
+    expect(messageFor(parsed(complexity), 2.5)).toBe("Must be in steps of 1.");
+  });
+});
+
+describe("the Rating fields of a form", () => {
+  const fields = [
+    { id: "genre", kind: "attribute", name: "Genre", position: 0, config: genre },
+    { id: "replay", kind: "rating", name: "Replayability", position: 1, scale: { kind: "numeric", min: 1, max: 5, step: 1 } },
+    { id: "fun", kind: "rating", name: "Fun tonight", position: 2, form: "session", scale: { kind: "numeric", min: 1, max: 5, step: 1 } },
+    {
+      id: "complexity",
+      kind: "observation",
+      name: "Complexity",
+      position: 3,
+      config: { type: "scale", scale: { kind: "numeric", min: 1, max: 5, step: 1 } },
+    },
+  ].map((f) => fieldSchema.parse(f));
+
+  it("are the opinions asked on that form, never an Observation scale", () => {
+    expect(ratingFieldsOn(fields, "overall").map((f) => f.id)).toEqual(["replay"]);
+    expect(ratingFieldsOn(fields, "session").map((f) => f.id)).toEqual(["fun"]);
   });
 });

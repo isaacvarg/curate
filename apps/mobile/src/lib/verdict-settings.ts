@@ -1,5 +1,5 @@
 import { type RatingScale, ratingScaleSchema } from "@repo/shared";
-import { plural } from "./plural";
+import { countSessions, plural } from "./plural";
 import { parseNumberField } from "./verdict";
 
 // A Verdict scale as typed into the Level settings form, before it's checked.
@@ -57,5 +57,14 @@ export function scaleLockedMessage(ratingCount: number): string {
     `This Level already has ${ratingCount} ${pick("rating", "ratings")}, so its scale is locked: ` +
     `changing it would change what ${pick("that rating means", "those ratings mean")}. ` +
     `Clear ${pick("it", "them")} to unlock the scale. You can still rename the Verdict.`
+  );
+}
+
+// Why level.setSessionFormMode refused a switch (SESSION_FORM_LOCKED).
+export function sessionFormLockedMessage(sessionCount: number): string {
+  const pick = plural(sessionCount);
+  return (
+    `${countSessions(sessionCount)} at this Level already ${pick("has", "have")} values, ` +
+    `so its Session form can't switch: they would be read on a different form. Clear them to unlock it.`
   );
 }

@@ -23,19 +23,37 @@ describe("describeCollectionDelete", () => {
 
 describe("describeItemDelete", () => {
   it("lists the descendants and Overall Ratings that go with the Item", () => {
-    expect(describeItemDelete({ descendantCount: 5, overallRatingCount: 2 })).toBe(
+    expect(describeItemDelete({ descendantCount: 5, overallRatingCount: 2, sessionCount: 0 })).toBe(
       "This also deletes 5 Items inside it and 2 Overall Ratings, including other members' ratings.",
     );
   });
 
+  it("lists the Sessions that go with the Item and its descendants", () => {
+    expect(describeItemDelete({ descendantCount: 5, overallRatingCount: 2, sessionCount: 3 })).toBe(
+      "This also deletes 5 Items inside it, 3 Sessions and 2 Overall Ratings, including other members' Sessions and ratings.",
+    );
+    expect(describeItemDelete({ descendantCount: 2, overallRatingCount: 0, sessionCount: 1 })).toBe(
+      "This also deletes 2 Items inside it and 1 Session, including other members' Sessions.",
+    );
+  });
+
   it("names only the Item's own ratings when it has no children", () => {
-    expect(describeItemDelete({ descendantCount: 0, overallRatingCount: 1 })).toBe(
+    expect(describeItemDelete({ descendantCount: 0, overallRatingCount: 1, sessionCount: 0 })).toBe(
       "This also deletes 1 Overall Rating of it, including other members' ratings.",
     );
   });
 
+  it("names the Item's own Sessions when it has no children", () => {
+    expect(describeItemDelete({ descendantCount: 0, overallRatingCount: 0, sessionCount: 1 })).toBe(
+      "This also deletes 1 Session of it, including other members' Sessions.",
+    );
+    expect(describeItemDelete({ descendantCount: 0, overallRatingCount: 1, sessionCount: 4 })).toBe(
+      "This also deletes 4 Sessions and 1 Overall Rating of it, including other members' Sessions and ratings.",
+    );
+  });
+
   it("says so when nothing else goes with it", () => {
-    expect(describeItemDelete({ descendantCount: 0, overallRatingCount: 0 })).toBe(
+    expect(describeItemDelete({ descendantCount: 0, overallRatingCount: 0, sessionCount: 0 })).toBe(
       "Nothing else is deleted with it.",
     );
   });
@@ -53,6 +71,10 @@ describe("describeFieldDelete", () => {
     expect(describeFieldDelete({ valueCount: 0, ...none }, "attribute")).toBe(
       "No Item has a value for it, so nothing else is deleted.",
     );
+  });
+
+  it("says nothing else goes with an Observation", () => {
+    expect(describeFieldDelete({ valueCount: 0, ...none }, "observation")).toBe("Nothing else is deleted.");
   });
 
   it("counts the Overall Ratings with a value for a Rating field, including other members'", () => {

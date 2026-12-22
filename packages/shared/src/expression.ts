@@ -1,7 +1,7 @@
 import { z } from "zod";
-import type { Field, FieldValue } from "./field";
-import { validateFieldValue } from "./field";
-import type { RatingValue } from "./rating-scale";
+import type { AttributeField, Field, FieldValue, RatingField } from "./field";
+import { type FieldValueResult, validateFieldValue } from "./field";
+import { ratingRangeSchema, type RatingValue } from "./rating-scale";
 import type { Verdict } from "./verdict";
 
 // The one expression model (ADR 0002): a tree of typed nodes stored as JSON
@@ -18,13 +18,21 @@ import type { Verdict } from "./verdict";
 // leaves hidden values out of ItemValues). An absent value makes every
 // comparison, membership and contains test false, and is-not-set true. `not`
 // inverts the result, so "not (ABV > 5)" matches an Item with no ABV.
+//
+// The *item value* reference reads the Item's value (the one its Collection's
+// Item value source picks) as it is shown: on the Level's Overall Verdict
+// scale, unrounded on a numeric scale, the nearest label on a label scale. So
+// it takes the same operators and literals as the Verdict. An unrated Item's
+// value is absent. Since the value is unrounded, a literal compared with it
+// may sit anywhere on the scale's range, not only on its steps.
 
 export const EXPRESSION_FORMAT_VERSION = 1;
 
 export type Reference =
   | { type: "attribute"; fieldId: string }
   | { type: "rating"; fieldId: string }
-  | { type: "verdict" };
+  | { type: "verdict" }
+  | { type: "itemValue" };
 
 export type TextLiteral = { type: "text"; value: string };
 export type OptionsLiteral = { type: "options"; optionIds: string[] };
@@ -53,6 +61,7 @@ const referenceSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("attribute"), fieldId: z.string() }),
   z.object({ type: z.literal("rating"), fieldId: z.string() }),
   z.object({ type: z.literal("verdict") }),
+  z.object({ type: z.literal("itemValue") }),
 ]);
 
 const textLiteralSchema = z.object({ type: z.literal("text"), value: z.string() });
@@ -101,34 +110,63 @@ export type ItemValues = {
   attributes: Readonly<Record<string, FieldValue | undefined>>;
   ratings: Readonly<Record<string, RatingValue | undefined>>;
   verdict?: RatingValue;
+  // The Item's value on the Verdict's scale (ItemValue.display), or absent
+  // when it's unrated.
+  itemValue?: RatingValue;
 };
 
 // The Verdict is a Rating like any other, so it is read through a Field of
 // the same shape.
 const VERDICT_FIELD_ID = "verdict";
 
-function verdictField(verdict: Verdict): Field {
-  return { id: VERDICT_FIELD_ID, kind: "rating", name: verdict.name, position: 0, scale: verdict.scale };
+function verdictField(verdict: Verdict): RatingField {
+  return { id: VERDICT_FIELD_ID, kind: "rating", name: verdict.name, position: 0, form: "overall", scale: verdict.scale };
+}
+
+// What an expression can read: Attributes and Ratings. A reference finds a
+// field only of its own kind, so an Observation, even one on a scale, is never
+// read as an opinion.
+type ReadableField = AttributeField | RatingField;
+
+type FieldReference = Extract<Reference, { fieldId: string }>;
+
+function findReadable(level: ExpressionLevel, ref: FieldReference): ReadableField | undefined {
+  return level.fields.find((f): f is ReadableField => f.id === ref.fieldId && f.kind === ref.type);
 }
 
 function isAbsent(value: FieldValue | undefined): value is undefined {
   return value === undefined || (Array.isArray(value) && value.length === 0);
 }
 
-type Resolved = { field: Field | undefined; value: FieldValue | undefined };
+// What a reference reads through: the field, and whether its values are
+// unrounded (the Item's value), so a literal may fall between the scale's steps.
+type Subject = { field: ReadableField; unrounded: boolean };
+
+// Whether `value` is a literal `subject` can be compared with, and the value
+// to compare it as.
+function literalValue({ field, unrounded }: Subject, value: unknown): FieldValueResult {
+  if (!(unrounded && field.kind === "rating")) return validateFieldValue(field, value);
+  const result = ratingRangeSchema(field.scale).safeParse(value);
+  if (result.success) return { success: true, value: result.data };
+  return { success: false, message: result.error.issues[0]?.message ?? "Invalid value." };
+}
+
+type Resolved = { subject: Subject | undefined; value: FieldValue | undefined };
 
 function resolve(ref: Reference, item: ItemValues, level: ExpressionLevel): Resolved {
-  if (ref.type === "verdict") return { field: verdictField(level.verdict), value: item.verdict };
-  const field = level.fields.find((f) => f.id === ref.fieldId && f.kind === ref.type);
+  if (ref.type === "verdict") return { subject: { field: verdictField(level.verdict), unrounded: false }, value: item.verdict };
+  if (ref.type === "itemValue") return { subject: { field: verdictField(level.verdict), unrounded: true }, value: item.itemValue };
+  const field = findReadable(level, ref);
   const value = ref.type === "attribute" ? item.attributes[ref.fieldId] : item.ratings[ref.fieldId];
-  return { field, value: field === undefined || isAbsent(value) ? undefined : value };
+  return { subject: field && { field, unrounded: false }, value: field === undefined || isAbsent(value) ? undefined : value };
 }
 
 // How a value sorts against a literal: negative, zero or positive; or
 // undefined when they can't be compared.
-function order(field: Field, value: FieldValue, literal: Literal): number | undefined {
+function order(subject: Subject, value: FieldValue, literal: Literal): number | undefined {
+  const { field } = subject;
   if (field.kind === "rating") {
-    const checked = validateFieldValue(field, literal.type === "number" || literal.type === "text" ? literal.value : undefined);
+    const checked = literalValue(subject, literal.type === "number" || literal.type === "text" ? literal.value : undefined);
     if (!checked.success) return undefined;
     if (field.scale.kind === "labels") {
       const rank = field.scale.labels.indexOf(value as string);
@@ -176,9 +214,9 @@ function holds(op: CompareOperator, difference: number): boolean {
 function evaluateNode(node: ExpressionNode, item: ItemValues, level: ExpressionLevel): boolean {
   switch (node.type) {
     case "compare": {
-      const { field, value } = resolve(node.left, item, level);
-      if (field === undefined || value === undefined) return false;
-      const difference = order(field, value, node.right);
+      const { subject, value } = resolve(node.left, item, level);
+      if (subject === undefined || value === undefined) return false;
+      const difference = order(subject, value, node.right);
       return difference !== undefined && holds(node.op, difference);
     }
     case "isAnyOf": {
@@ -218,12 +256,13 @@ export function evaluateExpression(expression: Expression, item: ItemValues, lev
 
 // Which references a tree may hold. A condition decides whether a field
 // shows, from the Item's Attributes alone. A filter narrows a list of Items,
-// so it may also read the user's Rating fields and the Verdict.
+// so it may also read the user's Rating fields, the Verdict and the Item's
+// value.
 export type ExpressionProfile = "condition" | "filter";
 
 const ALLOWED_REFERENCES: Record<ExpressionProfile, readonly Reference["type"][]> = {
   condition: ["attribute"],
-  filter: ["attribute", "rating", "verdict"],
+  filter: ["attribute", "rating", "verdict", "itemValue"],
 };
 
 // What a reference holds or a literal gives, in the terms operators fit to.
@@ -246,7 +285,7 @@ export type ExpressionValidation =
   | { success: true; expression: Expression }
   | { success: false; issues: ExpressionIssue[] };
 
-function subjectKind(field: Field): ValueKind {
+function subjectKind(field: ReadableField): ValueKind {
   if (field.kind === "rating") return field.scale.kind === "labels" ? "text" : "number";
   switch (field.config.type) {
     case "text":
@@ -265,18 +304,19 @@ function subjectKind(field: Field): ValueKind {
 const ORDERED_KINDS: readonly ValueKind[] = ["number", "date"];
 
 // Ratings are ordered on every scale, labels included (worst first).
-function operatorFits(op: CompareOperator, field: Field, subject: ValueKind): boolean {
+function operatorFits(op: CompareOperator, field: ReadableField, subject: ValueKind): boolean {
   if (subject === "options") return false;
   return op === "=" || op === "!=" || field.kind === "rating" || ORDERED_KINDS.includes(subject);
 }
 
-function optionIdsOf(field: Field): string[] {
+function optionIdsOf(field: ReadableField): string[] {
   return field.kind === "attribute" && (field.config.type === "singleChoice" || field.config.type === "multipleChoice")
     ? field.config.options.map((o) => o.id)
     : [];
 }
 
-function checkLiteral(field: Field, literal: Literal, path: (string | number)[]): ExpressionIssue[] {
+function checkLiteral(subject: Subject, literal: Literal, path: (string | number)[]): ExpressionIssue[] {
+  const { field } = subject;
   switch (literal.type) {
     case "boolean":
       return [];
@@ -290,7 +330,7 @@ function checkLiteral(field: Field, literal: Literal, path: (string | number)[])
     case "text":
     case "number":
     case "date": {
-      const checked = validateFieldValue(field, literal.value);
+      const checked = literalValue(subject, literal.value);
       if (checked.success) return [];
       const bounded = field.kind === "rating" || literal.type === "number";
       return [
@@ -307,14 +347,16 @@ function checkReference(
   profile: ExpressionProfile,
   level: ExpressionLevel,
   path: (string | number)[],
-): { field: Field } | { issues: ExpressionIssue[] } {
+): Subject | { issues: ExpressionIssue[] } {
   if (!ALLOWED_REFERENCES[profile].includes(ref.type)) {
     return { issues: [{ path, reason: "referenceNotAllowed", referenceType: ref.type, profile }] };
   }
-  if (ref.type === "verdict") return { field: verdictField(level.verdict) };
-  const field = level.fields.find((f) => f.id === ref.fieldId && f.kind === ref.type);
+  if (ref.type === "verdict" || ref.type === "itemValue") {
+    return { field: verdictField(level.verdict), unrounded: ref.type === "itemValue" };
+  }
+  const field = findReadable(level, ref);
   if (field === undefined) return { issues: [{ path, reason: "unknownField", fieldId: ref.fieldId }] };
-  return { field };
+  return { field, unrounded: false };
 }
 
 function checkNode(node: ExpressionNode, profile: ExpressionProfile, level: ExpressionLevel, path: (string | number)[]): ExpressionIssue[] {
@@ -344,7 +386,7 @@ function checkNode(node: ExpressionNode, profile: ExpressionProfile, level: Expr
               ? subject === "text"
               : subject === "options";
       if (!fits) return [{ path, reason: "typeMismatch", operator, subject, literal }];
-      return checkLiteral(checked.field, node.right, [...path, "right"]);
+      return checkLiteral(checked, node.right, [...path, "right"]);
     }
   }
 }

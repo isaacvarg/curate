@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/client";
-import type { Expression, ItemSearchSort } from "@repo/shared";
+import type { Expression, ItemSearchSort, RatingScale } from "@repo/shared";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, Stack, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
@@ -19,13 +19,15 @@ import {
 } from "@/components/ui";
 import { api, orpc } from "@/lib/api";
 import { sortChoices, sortFor } from "@/lib/item-search";
-import { formatVerdict } from "@/lib/verdict";
+import { isUnavailableOffline } from "@/lib/query-cache";
+import { formatItemValue } from "@/lib/item-value";
 
 const PAGE_SIZE = 50;
 
 // Browse one Level of a Collection: every Item at the Level, under every parent, narrowed by a
 // filter (the condition builder in the filter profile) and ordered by a sort. Rating and Verdict
-// filters and sorts always use the caller's own ratings.
+// filters and sorts always use the caller's own ratings; the Item's value follows the
+// Collection's Item value source.
 export default function BrowseLevel() {
   const { id, collectionId } = useLocalSearchParams<{ id: string; collectionId: string }>();
   const collection = useQuery(orpc.collection.get.queryOptions({ input: { id: collectionId } }));
@@ -45,7 +47,7 @@ export default function BrowseLevel() {
   if (!collection.data || !level || !fields.data) {
     return (
       <Screen>
-        <Loading />
+        <Loading offline={isUnavailableOffline(collection, fields)} />
       </Screen>
     );
   }
@@ -74,7 +76,7 @@ function Results({
   collectionId: string;
   levelId: string;
   levelName: string;
-  verdict: { name: string; scale: Parameters<typeof formatVerdict>[0] };
+  verdict: { name: string; scale: RatingScale };
   fields: Parameters<typeof sortChoices>[0];
 }) {
   // The builder's complete tree so far, and the one the results use, which changes on Apply.
@@ -171,13 +173,13 @@ function Results({
       data={error && !items ? [] : items}
       keyExtractor={(item) => item.id}
       header={header}
-      placeholder={<Loading />}
+      placeholder={<Loading offline={isUnavailableOffline(search)} />}
       empty={<EmptyText>{filter ? "No Items match this filter." : "Nothing here yet."}</EmptyText>}
       renderRow={(item, position) => (
         <Link href={{ pathname: "/items/[id]", params: { id: item.id } }} asChild>
           <ListRow
             title={item.name}
-            detail={item.overallRating?.verdict != null ? formatVerdict(verdict.scale, item.overallRating.verdict) : undefined}
+            detail={item.value ? formatItemValue(verdict.scale, item.value) : undefined}
             {...position}
           />
         </Link>

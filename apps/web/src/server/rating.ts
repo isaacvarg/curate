@@ -33,8 +33,10 @@ export function ownOverallRatingSelect(userId: string) {
 type StoredVerdict = { verdictNumber: number | null; verdictLabel: string | null };
 type StoredValue = { fieldId: string; valueNumber: number | null; valueLabel: string | null };
 
-// The raw stored Verdict; at most one column is set (overall_rating_verdict_check).
-function verdictOf(row: StoredVerdict): RatingValue | null {
+// A stored Verdict (an Overall Rating's or a Participant's), or null for none.
+// At most one column is set (overall_rating_verdict_check,
+// session_participant_verdict_check).
+export function verdictOf(row: StoredVerdict): RatingValue | null {
   return row.verdictLabel ?? row.verdictNumber;
 }
 
@@ -102,8 +104,8 @@ export const rating = {
       if (fieldIds.length > 0) {
         // Held until commit, so field.updateScale can't change a scale between
         // the validation below and the write (nor count values without these).
-        const rows = await tx.$queryRaw<{ id: string; kind: string; levelId: string; config: unknown }[]>`
-          select id, kind, "levelId", config from field
+        const rows = await tx.$queryRaw<{ id: string; kind: string; form: string | null; levelId: string; config: unknown }[]>`
+          select id, kind, form, "levelId", config from field
           where id in (${Prisma.join(fieldIds)}) for share`;
         const byId = new Map(rows.map((row) => [row.id, row]));
         const visible = new Set(
@@ -113,10 +115,13 @@ export const rating = {
           }).map((f) => f.id),
         );
         for (const [fieldId, value] of Object.entries(input.fields ?? {})) {
-          // Only Rating fields at the Item's own Level; anything else,
-          // including other Collections' Fields, reads as unknown.
+          // Only the overall form's Rating fields at the Item's own Level;
+          // anything else, including session Rating fields, Observations and
+          // other Collections' Fields, reads as unknown.
           const row = byId.get(fieldId);
-          if (!row || row.kind !== "rating" || row.levelId !== item.levelId) throw errors.INVALID_FIELD();
+          if (!row || row.kind !== "rating" || row.form !== "overall" || row.levelId !== item.levelId) {
+            throw errors.INVALID_FIELD();
+          }
           if (value === null) {
             toClear.push(fieldId);
             continue;

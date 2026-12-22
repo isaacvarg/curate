@@ -43,8 +43,16 @@ const level: ExpressionLevel = {
     { id: "organic", kind: "attribute", name: "Organic", position: 3, config: { type: "yesNo" } },
     { id: "notes", kind: "attribute", name: "Notes", position: 4, config: { type: "text" } },
     { id: "released", kind: "attribute", name: "Released", position: 5, config: { type: "date" } },
-    { id: "plot", kind: "rating", name: "Plot", position: 6, scale: { kind: "numeric", min: 1, max: 5, step: 1 } },
-    { id: "feel", kind: "rating", name: "Feel", position: 7, scale: { kind: "labels", labels: ["Meh", "Good", "Great"] } },
+    { id: "plot", kind: "rating", name: "Plot", position: 6, form: "overall", scale: { kind: "numeric", min: 1, max: 5, step: 1 } },
+    { id: "feel", kind: "rating", name: "Feel", position: 7, form: "overall", scale: { kind: "labels", labels: ["Meh", "Good", "Great"] } },
+    {
+      id: "complexity",
+      kind: "observation",
+      name: "Complexity",
+      position: 8,
+      form: "session",
+      config: { type: "scale", scale: { kind: "numeric", min: 1, max: 5, step: 1 } },
+    },
   ],
   verdict: defaultVerdict,
 };
@@ -54,6 +62,7 @@ const wrap = (root: ExpressionNode): Expression => ({ version: 1, root });
 const attr = (fieldId: string) => ({ type: "attribute", fieldId }) as const;
 const rating = (fieldId: string) => ({ type: "rating", fieldId }) as const;
 const verdict = { type: "verdict" } as const;
+const itemValue = { type: "itemValue" } as const;
 const num = (value: number) => ({ type: "number", value }) as const;
 const text = (value: string) => ({ type: "text", value }) as const;
 const date = (value: string) => ({ type: "date", value }) as const;
@@ -61,7 +70,7 @@ const bool = (value: boolean) => ({ type: "boolean", value }) as const;
 const option = (optionId: string) => ({ type: "option", optionId }) as const;
 const options = (...optionIds: string[]) => ({ type: "options", optionIds }) as const;
 
-type Ref = ReturnType<typeof attr> | ReturnType<typeof rating> | typeof verdict;
+type Ref = ReturnType<typeof attr> | ReturnType<typeof rating> | typeof verdict | typeof itemValue;
 type Lit = ReturnType<typeof num> | ReturnType<typeof text> | ReturnType<typeof date> | ReturnType<typeof bool> | ReturnType<typeof option> | ReturnType<typeof options>;
 const cmp = (op: "=" | "!=" | "<" | "<=" | ">" | ">=", left: Ref, right: Lit): ExpressionNode => ({
   type: "compare",
@@ -116,6 +125,42 @@ describe("comparison", () => {
     expect(run(cmp(">=", rating("plot"), num(4)), rated)).toBe(true);
     expect(run(cmp(">", rating("plot"), num(4)), rated)).toBe(false);
     expect(run(cmp("=", verdict, num(5)), rated)).toBe(true);
+  });
+
+  it("compares the Item's value on the Verdict's scale, unrounded", () => {
+    const valued: ItemValues = { attributes: {}, ratings: {}, verdict: 2, itemValue: 3.7 };
+    expect(run(cmp(">=", itemValue, num(3)), valued)).toBe(true);
+    expect(run(cmp(">=", itemValue, num(4)), valued)).toBe(false);
+    expect(run(cmp("<", itemValue, num(4)), valued)).toBe(true);
+    expect(run(cmp("=", itemValue, num(4)), valued)).toBe(false);
+    expect(run(set(itemValue), valued)).toBe(true);
+  });
+
+  it("compares the Item's value with a literal between the scale's steps", () => {
+    const valued: ItemValues = { attributes: {}, ratings: {}, itemValue: 3.7 };
+    expect(run(cmp(">=", itemValue, num(3.5)), valued)).toBe(true);
+    expect(run(cmp(">=", itemValue, num(3.75)), valued)).toBe(false);
+    expect(run(cmp("<", itemValue, num(3.75)), valued)).toBe(true);
+  });
+
+  it("orders an Item's value on a label Verdict by the label's position", () => {
+    const labelLevel: ExpressionLevel = { fields: [], verdict: { name: "Overall", scale: { kind: "labels", labels: ["Meh", "Good", "Great"] } } };
+    const valued: ItemValues = { attributes: {}, ratings: {}, itemValue: "Good" };
+    expect(evaluateExpression(wrap(cmp(">", itemValue, text("Meh"))), valued, labelLevel)).toBe(true);
+    expect(evaluateExpression(wrap(cmp("=", itemValue, text("Good"))), valued, labelLevel)).toBe(true);
+    expect(evaluateExpression(wrap(cmp(">=", itemValue, text("Great"))), valued, labelLevel)).toBe(false);
+  });
+
+  it("treats an unrated Item's value as absent", () => {
+    expect(run(cmp(">=", itemValue, num(1)), none)).toBe(false);
+    expect(run(notSet(itemValue), none)).toBe(true);
+    expect(run(not(cmp(">=", itemValue, num(4))), none)).toBe(true);
+  });
+
+  it("never reads an Observation scale as a Rating, even given its value", () => {
+    const observed: ItemValues = { attributes: {}, ratings: { complexity: 5 } };
+    expect(run(set(rating("complexity")), observed)).toBe(false);
+    expect(run(cmp(">=", rating("complexity"), num(1)), observed)).toBe(false);
   });
 
   it("orders label ratings by their position on the scale, worst first", () => {
@@ -310,6 +355,12 @@ describe("validation", () => {
       expect(reasons(wrap(cmp("=", rating("abv"), num(1))))).toEqual(["unknownField"]);
     });
 
+    it("rejects a Rating reference to an Observation scale, which is no opinion", () => {
+      expect(validateExpression(wrap(cmp(">=", rating("complexity"), num(3))), level, "filter")).toMatchObject({
+        issues: [{ reason: "unknownField", fieldId: "complexity" }],
+      });
+    });
+
     it("rejects a reference to a deleted option", () => {
       const result = validateExpression(wrap(cmp("=", attr("genre"), option("gone"))), level, "condition");
       expect(result).toEqual({
@@ -329,6 +380,35 @@ describe("validation", () => {
       expect(reasons(withVerdict, "condition")).toEqual(["referenceNotAllowed"]);
       expect(reasons(wrap(not(anyOf(withRating.root))), "condition")).toEqual(["referenceNotAllowed"]);
       expect(reasons(wrap(set(verdict)), "condition")).toEqual(["referenceNotAllowed"]);
+    });
+
+    it("item value is valid in filters only", () => {
+      expect(validateExpression(wrap(cmp(">=", itemValue, num(4))), level, "filter").success).toBe(true);
+      expect(validateExpression(wrap(notSet(itemValue)), level, "filter").success).toBe(true);
+      expect(validateExpression(wrap(cmp(">=", itemValue, num(4))), level, "condition")).toEqual({
+        success: false,
+        issues: [{ path: ["root", "left"], reason: "referenceNotAllowed", referenceType: "itemValue", profile: "condition" }],
+      });
+      expect(reasons(wrap(not(set(itemValue))), "condition")).toEqual(["referenceNotAllowed"]);
+    });
+
+    it("checks an item value literal against the Verdict's scale and type", () => {
+      expect(reasons(wrap(cmp(">=", itemValue, num(6))), "filter")).toEqual(["outOfBounds"]);
+      expect(reasons(wrap(cmp(">=", itemValue, text("4"))), "filter")).toEqual(["typeMismatch"]);
+    });
+
+    it("accepts any item value literal within the Verdict's range, since values are unrounded", () => {
+      expect(validateExpression(wrap(cmp(">=", itemValue, num(3.5))), level, "filter").success).toBe(true);
+      expect(validateExpression(wrap(cmp("<", itemValue, num(1.25))), level, "filter").success).toBe(true);
+      expect(reasons(wrap(cmp(">=", itemValue, num(0.5))), "filter")).toEqual(["outOfBounds"]);
+      // The Verdict itself still takes only the scale's steps.
+      expect(reasons(wrap(cmp(">=", verdict, num(3.5))), "filter")).toEqual(["outOfBounds"]);
+    });
+
+    it("still takes only the scale's labels for an item value on a label scale", () => {
+      const labelLevel: ExpressionLevel = { fields: [], verdict: { name: "Overall", scale: { kind: "labels", labels: ["Meh", "Good"] } } };
+      expect(validateExpression(wrap(cmp(">=", itemValue, text("Good"))), labelLevel, "filter").success).toBe(true);
+      expect(validateExpression(wrap(cmp(">=", itemValue, text("Fine"))), labelLevel, "filter").success).toBe(false);
     });
 
     it("filter accepts Attribute, Rating field and Verdict references", () => {

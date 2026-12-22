@@ -31,6 +31,7 @@ const plot: RatingField = {
   kind: "rating",
   name: "Plot",
   position: 2,
+  form: "overall",
   scale: { kind: "numeric", min: 1, max: 5, step: 1 },
   condition,
 };

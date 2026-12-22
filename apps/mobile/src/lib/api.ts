@@ -3,8 +3,9 @@ import { RPCLink } from "@orpc/client/fetch";
 import type { ContractRouterClient } from "@orpc/contract";
 import { createTanstackQueryUtils } from "@orpc/tanstack-query";
 import type { Contract } from "@repo/shared";
-import { QueryClient } from "@tanstack/react-query";
+import * as Network from "expo-network";
 import { authClient } from "./auth-client";
+import { createQueryClient, followNetwork } from "./query-cache";
 import { serverUrl } from "./server-url";
 
 // The only way the app reaches the server's data: the typed oRPC API,
@@ -21,4 +22,6 @@ const link = new RPCLink({
 
 export const api: ContractRouterClient<Contract> = createORPCClient(link);
 export const orpc = createTanstackQueryUtils(api);
-export const queryClient = new QueryClient();
+// Persisted by the root layout, so what's been viewed renders offline.
+export const queryClient = createQueryClient();
+followNetwork(Network);

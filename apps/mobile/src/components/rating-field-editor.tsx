@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/client";
-import { defaultVerdict, type RatingField } from "@repo/shared";
+import { defaultVerdict, type FieldForm, type RatingField } from "@repo/shared";
 import { useMutation } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
@@ -15,9 +15,19 @@ import { parseScaleDraft, type ScaleDraft, toScaleDraft } from "@/lib/verdict-se
 import { spacing } from "@/theme";
 
 // Adds a Rating field to a Level, or edits one: its name and its Rating Scale.
-// The scale is locked once anyone has a value for the field; the server
-// refuses a change then, and the message here says why.
-export function RatingFieldEditor({ levelId, field }: { levelId: string; field?: RatingField }) {
+// A new one goes on the Overall Rating, or on the Session form when `form` is
+// "session"; a saved one keeps its form. The scale is locked once anyone has a
+// value for the field; the server refuses a change then, and the message here
+// says why.
+export function RatingFieldEditor({
+  levelId,
+  field,
+  form = "overall",
+}: {
+  levelId: string;
+  field?: RatingField;
+  form?: FieldForm;
+}) {
   const router = useRouter();
   const [name, setName] = useState(field?.name ?? "");
   const [draft, setDraft] = useState<ScaleDraft>(() => toScaleDraft(field?.scale ?? defaultVerdict.scale));
@@ -27,7 +37,7 @@ export function RatingFieldEditor({ levelId, field }: { levelId: string; field?:
     mutationFn: async () => {
       const parsed = parseScaleDraft(draft);
       if ("error" in parsed) throw new Problem(parsed.error);
-      if (!field) return api.field.create({ levelId, name, scale: parsed.scale });
+      if (!field) return api.field.create({ levelId, name, form, scale: parsed.scale });
       // The scale first: when it's locked, nothing about the field changes.
       await api.field.updateScale({ id: field.id, scale: parsed.scale });
       if (name.trim() !== field.name) return api.field.rename({ id: field.id, name });
