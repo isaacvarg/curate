@@ -565,8 +565,11 @@ function withoutRecord(mutation: SessionSaveMutation, id: string): SessionSaveMu
   }));
 }
 
-// A Session save with Guest `to` taking part in place of Guest `from`.
+// A Session save with Guest `to` taking part in place of Guest `from`. Where
+// `to` already takes part, they stay as they are and `from` just goes, as a
+// Guest merge keeping the target's values does.
 function withGuestSwapped(mutation: SessionSaveMutation, from: string, to: string): SessionSaveMutation {
+  if (mutation.input.save.participants.some((p) => isGuest(p.person, to))) return withoutRecord(mutation, from);
   return editedSave(mutation, ({ save, shown }) => ({
     save: {
       ...save,

@@ -731,6 +731,41 @@ describe("Changes that need attention", () => {
     expect(server.guests.has(ids.sam)).toBe(false);
   });
 
+  it("keeps the Guest who has the name, and their values, in a waiting Session that already has them", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const { sync } = await open(server);
+    server.state.reject = (path, input) => (path === "guest.upsert" && input.name === "Sam" ? nameTaken() : undefined);
+    await sync.upsertGuest({ id: ids.sam, name: "Sam" });
+    const newSam = { ...guestTakingPart(ids.sam), id: "00000000-0000-4000-8000-000000000011", verdict: 2 };
+    const existingSam = { ...guestTakingPart("another-sam"), id: "00000000-0000-4000-8000-000000000012", verdict: 5, notes: "Won" };
+    const both = saveInput("s1", { participants: [newSam, existingSam] });
+    const shownPerson = (id: string) => ({ type: "guest" as const, id, name: "Sam" });
+    await sync.saveSession(both, {
+      shown: {
+        ...shownOf(both),
+        participants: [
+          { ...newSam, person: shownPerson(ids.sam) },
+          { ...existingSam, person: shownPerson("another-sam") },
+        ],
+      },
+      context: { ...context, guestIds: [ids.sam, "another-sam"] },
+    });
+    server.state.online = true;
+    await sync.flush();
+    server.calls.length = 0;
+
+    await sync.switchToExistingGuest(sync.changes()[0]!.id);
+
+    expect(sessionsShown(wingspan.id, [], sync.changes())[0]?.participants).toEqual([
+      { ...existingSam, person: shownPerson("another-sam") },
+    ]);
+    const [save] = sync.changes();
+    expect(save?.mutation.kind === "session.save" && save.mutation.input.save.participants).toEqual([existingSam]);
+    await vi.waitFor(() => expect(sync.changes()).toEqual([]));
+    expect(server.calls).toEqual(["session.save s1"]);
+  });
+
   it("says what discarding a refused Guest does to the Sessions waiting on it, then takes the Guest out of them", async () => {
     const { server, sync, guest } = await samTaken();
 
