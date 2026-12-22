@@ -25,6 +25,7 @@ model User {
   loggedSessions        Session[]
   sessionParticipations SessionParticipant[]
   guests                Guest[]
+  mergedGuests          MergedGuest[]
 
   @@map("user")
 }
@@ -390,9 +391,25 @@ model Guest {
   createdAt    DateTime             @default(now())
   updatedAt    DateTime             @updatedAt
   participants SessionParticipant[]
+  mergedFrom   MergedGuest[]
 
   @@unique([ownerId, nameKey])
   @@map("guest")
+}
+
+// A Guest merged into another. Its id is never used again: a write of it
+// queued on the phone before the merge is refused, naming the Guest it went
+// into. When that Guest is merged in turn, targetId moves on with it; when
+// it's deleted, this goes too.
+model MergedGuest {
+  id       String @id
+  ownerId  String
+  owner    User   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  targetId String
+  target   Guest  @relation(fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@index([targetId])
+  @@map("merged_guest")
 }
 
 // A person taking part in a Session, with what they recorded on the Level's

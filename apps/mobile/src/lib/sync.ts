@@ -280,9 +280,10 @@ export async function openSync({
       await outbox.revise(discardPlan(changes, id));
       void outbox.flush();
     },
-    // For a new Guest whose name another of the User's Guests already has:
-    // drops the new Guest and has the Guest with the name take part instead
-    // in the Sessions that waited on it, then sends them.
+    // For a refused Guest the User already has another Guest in place of
+    // (`existingGuestOf`: one with its name, or the one it was merged into):
+    // drops the refused Guest and has that one take part instead in the
+    // Sessions that waited on it, then sends them.
     async switchToExistingGuest(id: number): Promise<void> {
       const change = changes.find((c) => c.id === id);
       const existing = change && existingGuestOf(change);
@@ -472,11 +473,18 @@ export function syncCounts(changes: readonly Change[]): { waiting: number; needs
   return { waiting: changes.length - needsAttention, needsAttention };
 }
 
-// The Guest who already has a refused new Guest's name, when that is why the
-// server refused it.
+// The Guest the User already has in place of a refused Guest, when that is
+// why the server refused it: another of their Guests has the name
+// (GUEST_NAME_TAKEN), or this Guest was merged into another (GUEST_MERGED).
 export function existingGuestOf(change: Change): string | undefined {
-  if (change.mutation.kind !== "guest.upsert" || change.details?.code !== "GUEST_NAME_TAKEN") return undefined;
-  const guestId = (change.details.data as { guestId?: unknown } | undefined)?.guestId;
+  if (change.mutation.kind !== "guest.upsert" || !change.details) return undefined;
+  const data = change.details.data as { guestId?: unknown; targetId?: unknown } | undefined;
+  const guestId =
+    change.details.code === "GUEST_NAME_TAKEN"
+      ? data?.guestId
+      : change.details.code === "GUEST_MERGED"
+        ? data?.targetId
+        : undefined;
   return typeof guestId === "string" ? guestId : undefined;
 }
 

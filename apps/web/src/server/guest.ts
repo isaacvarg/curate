@@ -40,6 +40,11 @@ export const guest = {
     return prisma.$transaction(async (tx) => {
       await lockGuestsOf(tx, ownerId);
 
+      // A Guest merged away stays gone. Another User's reads as any other id.
+      const merged = await tx.mergedGuest.findUnique({ where: { id: input.id }, select: { ownerId: true, targetId: true } });
+      if (merged && merged.ownerId !== ownerId) throw errors.ID_CONFLICT();
+      if (merged) throw errors.GUEST_MERGED({ data: { targetId: merged.targetId } });
+
       // Another User's Guest reads the same as an id used for anything else.
       const existing = await tx.guest.findUnique({ where: { id: input.id }, select: { ownerId: true, name: true } });
       if (existing && existing.ownerId !== ownerId) throw errors.ID_CONFLICT();
@@ -93,6 +98,10 @@ export const guest = {
         if (sessionIds.length > 0) throw errors.GUESTS_SHARE_SESSIONS({ data: { sessionIds } });
       }
       await rewriteParticipants(tx, source, into);
+      // Remembered, with the Guests merged into the source before, as now the
+      // target, so no queued write of them brings them back.
+      await tx.mergedGuest.updateMany({ where: { targetId: input.sourceId }, data: { targetId: target.id } });
+      await tx.mergedGuest.create({ data: { id: input.sourceId, ownerId, targetId: target.id } });
       await tx.guest.delete({ where: { id: input.sourceId } });
       return { id: target.id, name: target.name };
     });

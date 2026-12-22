@@ -437,8 +437,18 @@ export const contract = {
     // Creates the caller's Guest with this phone-generated id, or renames it
     // when it's already theirs. Replaying an upsert changes nothing. The id of
     // another User's Guest fails with ID_CONFLICT, revealing nothing about it.
+    // The id of a Guest the caller merged into another fails with
+    // GUEST_MERGED, naming the Guest they are now, so a write queued before
+    // the merge never brings them back.
     upsert: authed
-      .errors({ ...guestNameTaken, ...idConflict })
+      .errors({
+        ...guestNameTaken,
+        ...idConflict,
+        GUEST_MERGED: {
+          message: "This Guest was merged into another of your Guests.",
+          data: z.object({ targetId: z.string() }),
+        },
+      })
       .input(guestUpsertInputSchema)
       .output(guestSchema),
     // Renames one of the caller's Guests. Their Sessions show the new name.

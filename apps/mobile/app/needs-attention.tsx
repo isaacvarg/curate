@@ -75,7 +75,8 @@ function RefusedChange({ sync, change, changes }: { sync: Sync; change: Change; 
           />
         ) : (
           <View style={{ gap: spacing.sm }}>
-            {change.mutation.kind === "guest.upsert" ? (
+            {/* A Guest merged away stays gone under any name. */}
+            {change.mutation.kind === "guest.upsert" && change.details?.code !== "GUEST_MERGED" ? (
               <Rename sync={sync} change={change} name={change.mutation.input.guest.name} />
             ) : change.mutation.kind === "item.create" ? (
               <Rename sync={sync} change={change} name={change.mutation.input.create.name} />

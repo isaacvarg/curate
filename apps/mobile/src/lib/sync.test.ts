@@ -17,6 +17,7 @@ import { createQueryClient } from "./query-cache";
 import {
   type Change,
   discardEffects,
+  existingGuestOf,
   guestsShown,
   itemShown,
   itemsShown,
@@ -727,6 +728,38 @@ describe("Changes that need attention", () => {
     expect(sessionsShown(wingspan.id, [], sync.changes())[0]?.participants).toEqual([shownGuest("another-sam", "Sam")]);
     await vi.waitFor(() => expect(sync.changes()).toEqual([]));
 
+    expect(server.calls).toEqual(["session.save s1"]);
+    expect(server.guests.has(ids.sam)).toBe(false);
+  });
+
+  it("offers the Guest a refused Guest was merged into, and gives them the Sessions waiting on it", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const { sync } = await open(server);
+    server.state.reject = (path) =>
+      path === "guest.upsert"
+        ? new ORPCError("GUEST_MERGED", {
+            defined: true,
+            status: 409,
+            message: "This Guest was merged into another of your Guests.",
+            data: { targetId: "sam-k" },
+          })
+        : undefined;
+    // Sammy renamed on the phone while another device merged them into Sam K.
+    await sync.upsertGuest({ id: ids.sam, name: "Sammy B" });
+    const withSammy = saveInput("s1", { participants: [guestTakingPart(ids.sam)] });
+    await sync.saveSession(withSammy, {
+      shown: { ...shownOf(withSammy), participants: [shownGuest(ids.sam, "Sammy B")] },
+      context: { ...context, guestIds: [ids.sam] },
+    });
+    server.state.online = true;
+    await sync.flush();
+    server.calls.length = 0;
+    const [refused] = sync.changes();
+
+    expect(existingGuestOf(refused!)).toBe("sam-k");
+    await sync.switchToExistingGuest(refused!.id);
+    await vi.waitFor(() => expect(sync.changes()).toEqual([]));
     expect(server.calls).toEqual(["session.save s1"]);
     expect(server.guests.has(ids.sam)).toBe(false);
   });

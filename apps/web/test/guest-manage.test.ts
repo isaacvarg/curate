@@ -242,3 +242,44 @@ describe("guest.merge", () => {
     });
   });
 });
+
+describe("guest.upsert of a Guest merged away", () => {
+  it("refuses to bring the merged Guest back, naming the Guest they were merged into", async () => {
+    const client = await signedIn();
+    const sammy = await client.guest.upsert({ id: randomUUID(), name: "Sammy" });
+    const sam = await client.guest.upsert({ id: randomUUID(), name: "Sam" });
+    await client.guest.merge({ sourceId: sammy.id, targetId: sam.id });
+
+    // A rename of Sammy queued on the phone before the merge, replayed after it.
+    await expect(client.guest.upsert({ id: sammy.id, name: "Sammy B" })).rejects.toMatchObject({
+      code: "GUEST_MERGED",
+      defined: true,
+      data: { targetId: sam.id },
+    });
+    await expect(client.guest.list()).resolves.toEqual([sam]);
+  });
+
+  it("names the Guest they ended up in when the target was merged on in turn", async () => {
+    const client = await signedIn();
+    const sammy = await client.guest.upsert({ id: randomUUID(), name: "Sammy" });
+    const sam = await client.guest.upsert({ id: randomUUID(), name: "Sam" });
+    const samK = await client.guest.upsert({ id: randomUUID(), name: "Sam K." });
+    await client.guest.merge({ sourceId: sammy.id, targetId: sam.id });
+    await client.guest.merge({ sourceId: sam.id, targetId: samK.id });
+
+    await expect(client.guest.upsert({ id: sammy.id, name: "Sammy" })).rejects.toMatchObject({
+      code: "GUEST_MERGED",
+      data: { targetId: samK.id },
+    });
+  });
+
+  it("reads as an id conflict for another User, revealing nothing", async () => {
+    const client = await signedIn();
+    const sammy = await client.guest.upsert({ id: randomUUID(), name: "Sammy" });
+    const sam = await client.guest.upsert({ id: randomUUID(), name: "Sam" });
+    await client.guest.merge({ sourceId: sammy.id, targetId: sam.id });
+    const stranger = await signedIn();
+
+    await expect(stranger.guest.upsert({ id: sammy.id, name: "Sammy" })).rejects.toMatchObject({ code: "ID_CONFLICT" });
+  });
+});
