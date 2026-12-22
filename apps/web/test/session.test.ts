@@ -181,26 +181,26 @@ describe("session.save checks", () => {
     });
   });
 
-  it("rejects an id already used by another User's Session with SESSION_ID_TAKEN, leaving it alone", async () => {
+  it("rejects an id already used by another User's Session with ID_CONFLICT, leaving it alone", async () => {
     const { client, wingspan } = await boardGames();
     const input = sessionInput(wingspan.id, { notes: "Mine" });
     const mine = await client.session.save(input);
     const other = await boardGames();
 
     await expect(other.client.session.save({ ...input, itemId: other.wingspan.id })).rejects.toMatchObject({
-      code: "SESSION_ID_TAKEN",
+      code: "ID_CONFLICT",
       defined: true,
     });
     expect(await client.session.get({ id: input.id })).toEqual(mine);
   });
 
-  it("rejects moving a Session to another Item with SESSION_ID_TAKEN", async () => {
+  it("rejects moving a Session to another Item with ID_CONFLICT", async () => {
     const { client, wingspan, catan } = await boardGames();
     const input = sessionInput(wingspan.id);
     await client.session.save(input);
 
     await expect(client.session.save({ ...input, itemId: catan.id })).rejects.toMatchObject({
-      code: "SESSION_ID_TAKEN",
+      code: "ID_CONFLICT",
     });
   });
 

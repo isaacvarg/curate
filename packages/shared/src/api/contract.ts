@@ -487,9 +487,8 @@ export const contract = {
           message: "This Session can't be saved as it is. Check what was used, who took part and their values.",
           data: z.object({ issues: z.array(sessionIssueSchema) }),
         },
-        // The id is another User's Session, or a Session of another Item.
-        SESSION_ID_TAKEN: { message: "That Session id is already used by another Session." },
-        // A Participant id already used in another Session.
+        // The Session id is another User's Session, or a Session of another
+        // Item; or a Participant id is already used in another Session.
         ...idConflict,
       })
       .input(sessionSaveInputSchema)

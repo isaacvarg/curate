@@ -281,7 +281,7 @@ export const session = {
       }
 
       // A Session never moves between Items or Users.
-      if (existing.loggedById !== context.user.id || existing.itemId !== item.id) throw errors.SESSION_ID_TAKEN();
+      if (existing.loggedById !== context.user.id || existing.itemId !== item.id) throw errors.ID_CONFLICT();
 
       const stored = await tx.session.findUniqueOrThrow({ where: { id: input.id }, select: sessionSelect });
       const visibleIds = new Set(visibleFields(expressionLevel, { attributes, ratings: {} }).map((f) => f.id));
