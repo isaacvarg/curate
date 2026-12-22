@@ -7,6 +7,7 @@ import { ORPCError } from "@orpc/client";
 import type { ContractRouterClient } from "@orpc/contract";
 import {
   type BreadcrumbEntry,
+  compareSessions,
   type Contract,
   type Field,
   type Guest,
@@ -314,14 +315,10 @@ function historyItemId(queryKey: QueryKey): string | undefined {
   return typeof options?.input?.itemId === "string" ? options.input.itemId : undefined;
 }
 
-// Whether `a` is listed before `b` in a history: newest day first, then
-// latest time, with untimed Sessions last within a day.
+// Whether `a` is listed before `b` in a history, newest first, in the one
+// order of Sessions the server shares.
 function isNewer(a: Session, b: Session): boolean {
-  if (a.occurredOn !== b.occurredOn) return a.occurredOn > b.occurredOn;
-  if (a.occurredAt === b.occurredAt) return false;
-  if (a.occurredAt === null) return false;
-  if (b.occurredAt === null) return true;
-  return a.occurredAt > b.occurredAt;
+  return compareSessions(a, b) > 0;
 }
 
 // Whether a Session shows in `itemId`'s history: it's a Session of it, or it

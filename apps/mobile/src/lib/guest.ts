@@ -1,4 +1,4 @@
-import { type Guest, guestNameKey } from "@repo/shared";
+import { compareGuests, type Guest, guestNameKey } from "@repo/shared";
 import { plural } from "./plural";
 
 // The Participant picker's view of the User's Guest list: which Guests to
@@ -22,13 +22,10 @@ export function newGuestName(guests: readonly Guest[], query: string): string | 
 }
 
 // The Guest list with `guest` added, or replacing the one with its id, in the
-// order guest.list gives (name ignoring case). For updating the cached list
-// once a Guest is saved.
+// order guest.list gives (`compareGuests`). For updating the cached list once
+// a Guest is saved.
 export function withGuest<T extends Guest>(guests: readonly T[] | undefined, guest: T): T[] {
-  const key = (g: Guest) => guestNameKey(g.name);
-  return [...(guests ?? []).filter((g) => g.id !== guest.id), guest].sort(
-    (a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-  );
+  return [...(guests ?? []).filter((g) => g.id !== guest.id), guest].sort(compareGuests);
 }
 
 function sessions(n: number) {

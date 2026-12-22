@@ -130,6 +130,7 @@ describe("sessionDraftOf and toSessionSave", () => {
         },
       ],
       revision: 3,
+      loggedAt: "2026-12-18T20:00:00.000Z",
     };
 
     expect(toSessionSave(session.id, session.item.id, sessionDraftOf(session), new Set(["fun", "nose"]))).toEqual({
@@ -207,6 +208,7 @@ describe("shownSessionOf", () => {
       logger: { id: "me", name: "Isaac" },
       guests: [],
       revision: 3,
+      loggedAt: "2026-12-19T20:00:00.000Z",
     });
 
     expect(shown).toEqual({
@@ -223,6 +225,7 @@ describe("shownSessionOf", () => {
         { id: me.participantId, person: { type: "user", id: "me", name: "Isaac" }, verdict: 8, fields: { fun: 4 }, notes: "" },
       ],
       revision: 3,
+      loggedAt: "2026-12-19T20:00:00.000Z",
     });
   });
 
@@ -249,6 +252,7 @@ describe("shownSessionOf", () => {
         { id: "sam", name: "Sam" },
       ],
       revision: 0,
+      loggedAt: "2026-12-19T20:00:00.000Z",
     });
 
     expect(shown.participants).toEqual([

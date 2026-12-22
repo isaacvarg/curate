@@ -59,6 +59,7 @@ function fakeServer() {
         usedItems: input.usedItemIds.map((id) => ({ id, name: id })),
         participants: [],
         revision: (previous?.revision ?? 0) + 1,
+        loggedAt: previous?.loggedAt ?? "2026-12-19T20:00:00.000Z",
       };
       sessions.set(input.id, saved);
       return saved;
@@ -149,6 +150,7 @@ function shownOf(save: SessionSaveInput, revision = 0): Session {
     usedItems: save.usedItemIds.map((id) => ({ id, name: id })),
     participants: [],
     revision,
+    loggedAt: "2026-12-19T20:00:00.000Z",
   };
 }
 
@@ -392,6 +394,22 @@ describe("Session sync", () => {
     const unused = { ...used, usedItemIds: [] };
     await sync.saveSession(unused, { shown: shownOf(unused), context: withChild });
     expect(sessionsShown("expansion", [], sync.changes())).toEqual([]);
+  });
+
+  it("keeps an edited Session among others at the same day and time in the order they were logged", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const { sync } = await open(server);
+    const synced = (id: string, loggedAt: string): Session => ({
+      ...shownOf(saveInput(id, { occurredOn: "2026-12-19", occurredAt: null }), 1),
+      loggedAt,
+    });
+    const history = [synced("c", "2026-12-19T22:00:00.000Z"), synced("b", "2026-12-19T21:00:00.000Z"), synced("a", "2026-12-19T20:00:00.000Z")];
+
+    const edit = saveInput("b", { occurredOn: "2026-12-19", occurredAt: null, notes: "Edited" });
+    await sync.saveSession(edit, { shown: { ...shownOf(edit, 1), loggedAt: "2026-12-19T21:00:00.000Z" }, context });
+
+    expect(sessionsShown(wingspan.id, history, sync.changes()).map((s) => s.id)).toEqual(["c", "b", "a"]);
   });
 
   it("counts the changes waiting to sync, and those needing attention", async () => {

@@ -36,6 +36,7 @@ export {
   SEARCH_PAGE_SIZE_MAX,
 } from "./api/item";
 export {
+  compareGuests,
   type Guest,
   guestNameKey,
   guestNameSchema,
@@ -115,11 +116,13 @@ export {
   sessionFormSchema,
 } from "./session-form";
 export {
+  compareSessions,
   type ParticipantPerson,
   participantPersonId,
   type ParticipantPersonInput,
   type Session,
   type SessionParticipant,
+  type SessionMoment,
   type SessionParticipantInput,
   sessionParticipantInputSchema,
   type SessionSaveInput,

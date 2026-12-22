@@ -1,4 +1,4 @@
-import { guestNameKey } from "@repo/shared";
+import { compareGuests, guestNameKey } from "@repo/shared";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "./db";
 import { authed } from "./orpc";
@@ -115,10 +115,7 @@ export const guest = {
   }),
 
   list: authed.guest.list.handler(async ({ context }) => {
-    return prisma.guest.findMany({
-      where: { ownerId: context.user.id },
-      select: guestSelect,
-      orderBy: [{ nameKey: "asc" }, { id: "asc" }],
-    });
+    const guests = await prisma.guest.findMany({ where: { ownerId: context.user.id }, select: guestSelect });
+    return guests.sort(compareGuests);
   }),
 };

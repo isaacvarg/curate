@@ -124,7 +124,8 @@ export function SessionHistory({
 
 const noGuests: Guest[] = [];
 
-// Logs a new Session (`isNew`) or edits one, from `revision`. Each save is
+// Logs a new Session (`isNew`) or edits one, from `revision`, keeping when it
+// was first logged (`loggedAt`; now, for a new one). Each save is
 // checked on the phone with the shared rules, then queued to send the whole
 // Session under its phone-generated `id`: it shows at once, with or without a
 // connection. `userId` is the signed-in User, the logger: the only User who can
@@ -136,6 +137,7 @@ export function SessionEditor({
   initial,
   isNew,
   revision = 0,
+  loggedAt,
 }: {
   id: string;
   itemId: string;
@@ -143,6 +145,7 @@ export function SessionEditor({
   initial: SessionDraft;
   isNew: boolean;
   revision?: number;
+  loggedAt?: string;
 }) {
   const router = useRouter();
   const sync = useSync();
@@ -217,6 +220,7 @@ export function SessionEditor({
         logger: { id: userId, name: userName },
         guests: guestList,
         revision,
+        loggedAt: loggedAt ?? new Date().toISOString(),
       }),
       context: {
         childItemIds: childItems.map((child) => child.id),

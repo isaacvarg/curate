@@ -49,6 +49,7 @@ describe("session.save", () => {
       usedItems: [{ id: european.id, name: "European Expansion" }],
       participants: [],
       revision: 1,
+      loggedAt: expect.any(String),
     };
     expect(saved).toEqual(expected);
     expect(await client.session.get({ id: input.id })).toEqual(expected);
@@ -73,6 +74,7 @@ describe("session.save replaces the whole Session", () => {
       usedItems: [{ id: oceania.id, name: "Oceania Expansion" }],
       participants: [],
       revision: 2,
+      loggedAt: expect.any(String),
     };
     expect(saved).toEqual(expected);
     expect(await client.session.get({ id: first.id })).toEqual(expected);
@@ -257,6 +259,19 @@ describe("session.delete", () => {
 });
 
 describe("session.get", () => {
+  it("gives when the Session was first logged, which later saves keep", async () => {
+    const { client, wingspan } = await boardGames();
+    const input = sessionInput(wingspan.id);
+    const before = new Date().toISOString();
+    const logged = await client.session.save(input);
+    const after = new Date().toISOString();
+
+    expect(logged.loggedAt >= before && logged.loggedAt <= after).toBe(true);
+    const edited = await client.session.save({ ...input, notes: "Edited" });
+    expect(edited.loggedAt).toBe(logged.loggedAt);
+    expect((await client.session.get({ id: input.id })).loggedAt).toBe(logged.loggedAt);
+  });
+
   it("reads another User's Session as NOT_FOUND", async () => {
     const { client, wingspan } = await boardGames();
     const input = sessionInput(wingspan.id);

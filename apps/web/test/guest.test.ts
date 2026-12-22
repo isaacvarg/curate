@@ -50,6 +50,16 @@ describe("guest.upsert", () => {
   });
 });
 
+describe("guest.list", () => {
+  it("orders by name ignoring case, character by character, as the phone does", async () => {
+    const client = await signedIn();
+    const joan = await client.guest.upsert({ id: randomUUID(), name: "Joan" });
+    const joAnne = await client.guest.upsert({ id: randomUUID(), name: "jo-anne" });
+
+    await expect(client.guest.list()).resolves.toEqual([joAnne, joan]);
+  });
+});
+
 describe("Guests are private to their owner", () => {
   it("lists only the caller's own Guests, by name ignoring case", async () => {
     const mine = await signedIn();

@@ -55,3 +55,14 @@ export type Guest = z.infer<typeof guestSchema>;
 export function guestNameKey(name: string): string {
   return name.trim().toLowerCase();
 }
+
+// The one order of a User's Guest list, on the phone and the server: by name
+// ignoring case, character by character (not by any locale's rules, so every
+// device agrees), then by id.
+export function compareGuests(a: Guest, b: Guest): number {
+  return compareStrings(guestNameKey(a.name), guestNameKey(b.name)) || compareStrings(a.id, b.id);
+}
+
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}

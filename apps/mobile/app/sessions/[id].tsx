@@ -58,6 +58,7 @@ export default function EditSession() {
         initial={sessionDraftOf(shown.session)}
         isNew={false}
         revision={shown.session.revision}
+        loggedAt={shown.session.loggedAt}
       />
     </Screen>
   );

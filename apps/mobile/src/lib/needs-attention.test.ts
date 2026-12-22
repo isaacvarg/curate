@@ -24,6 +24,7 @@ function session(id: string, revision = 0): Change {
     usedItems: [],
     participants: [],
     revision,
+    loggedAt: "2026-12-19T20:00:00.000Z",
   };
   const save = { id, itemId: "wingspan", occurredOn: "2026-12-19", occurredAt: null, notes: "", usedItemIds: [], participants: [] };
   return change("session.save", id, { save, shown });

@@ -469,8 +469,8 @@ export const contract = {
       })
       .input(guestIdInputSchema)
       .output(z.void()),
-    // The caller's own Guests, by name ignoring case. Nobody else's are ever
-    // listed.
+    // The caller's own Guests, by name ignoring case (`compareGuests`). Nobody
+    // else's are ever listed.
     list: authed.output(guestSchema.array()),
   },
   session: {
@@ -497,8 +497,9 @@ export const contract = {
     // A Session the caller can't delete reads as missing and stays.
     delete: authed.input(sessionIdInputSchema).output(z.void()),
     get: authed.errors(sessionNotFound).input(sessionIdInputSchema).output(sessionSchema),
-    // Newest first (by day, then time, untimed last within a day, then when
-    // logged), including the Sessions of its parent where the Item was used.
+    // Newest first (`compareSessions`: by day, then time, untimed last within a
+    // day, then when logged), including the Sessions of its parent where the
+    // Item was used.
     listForItem: authed.errors(itemNotFound).input(sessionListForItemInputSchema).output(sessionSchema.array()),
     // Who a new Session in the Collection starts with: the people of the
     // caller's most recent Session there (newest as in listForItem), in their

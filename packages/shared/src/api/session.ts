@@ -110,9 +110,32 @@ export const sessionSchema = z.object({
   participants: z.array(sessionParticipantSchema),
   // Goes up by one with each save that changes something.
   revision: z.number().int(),
+  // When it was first logged, as an ISO instant. Later saves keep it.
+  loggedAt: z.iso.datetime(),
 });
 
 export type Session = z.infer<typeof sessionSchema>;
+
+// What places a Session in time: its day, its time (null when only the day is
+// known), when it was logged (an ISO instant) and its id.
+export type SessionMoment = Pick<Session, "id" | "occurredOn" | "occurredAt" | "loggedAt">;
+
+// The one order of Sessions, wherever they're ordered (an Item's history, its
+// latest Session, the default Participants): by day, then time, an untimed
+// Session counting as earlier in its day, then when it was logged, then id.
+// Negative when `a` is earlier than `b`; newest first is the reverse.
+export function compareSessions(a: SessionMoment, b: SessionMoment): number {
+  return (
+    compareStrings(a.occurredOn, b.occurredOn) ||
+    compareStrings(a.occurredAt ?? "", b.occurredAt ?? "") ||
+    compareStrings(a.loggedAt, b.loggedAt) ||
+    compareStrings(a.id, b.id)
+  );
+}
+
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
 // How often an Item has been experienced: its Sessions plus the Sessions of
 // its parent where it was used. `lastSessionOn` is null with none.

@@ -1,4 +1,5 @@
 import {
+  compareSessions,
   participantPersonId,
   type Session,
   type SessionParticipant,
@@ -72,6 +73,7 @@ const sessionSelect = {
   occurredAt: true,
   notes: true,
   revision: true,
+  createdAt: true,
   usedItems: {
     select: { item: { select: { id: true, name: true } } },
     // The order the Item's children are listed in.
@@ -92,6 +94,7 @@ function toSession(row: SessionRow): Session {
     usedItems: row.usedItems.map((used) => used.item),
     participants: row.participants.map(toParticipant),
     revision: row.revision,
+    loggedAt: row.createdAt.toISOString(),
   };
 }
 
@@ -187,14 +190,10 @@ function visibleTo(userId: string) {
   return { item: { collection: memberOf(userId) } } satisfies Prisma.SessionWhereInput;
 }
 
-// Newest first: by day, then time (untimed last within a day), then when it
-// was logged.
-const newestFirst = [
-  { occurredOn: "desc" },
-  { occurredAt: { sort: "desc", nulls: "last" } },
-  { createdAt: "desc" },
-  { id: "desc" },
-] satisfies Prisma.SessionOrderByWithRelationInput[];
+// Newest first, in the one order of Sessions the phone shares.
+function newestFirst(a: Session, b: Session): number {
+  return compareSessions(b, a);
+}
 
 // How often each Item has been experienced: its own Sessions plus its
 // parent's Sessions it was used in. Items with none are left out.
@@ -322,22 +321,20 @@ export const session = {
     const rows = await prisma.session.findMany({
       where: { OR: [{ itemId: item.id }, { usedItems: { some: { itemId: item.id } } }] },
       select: sessionSelect,
-      orderBy: newestFirst,
     });
-    return rows.map(toSession);
+    return rows.map(toSession).sort(newestFirst);
   }),
 
   defaultParticipants: authed.session.defaultParticipants.handler(async ({ input, context, errors }) => {
     const collection = await findMemberCollection(prisma, input.collectionId, context.user.id);
     if (!collection) throw errors.NOT_FOUND();
     // The caller's own Sessions only: anyone else's would name their Guests.
-    const latest = await prisma.session.findFirst({
-      where: { loggedById: context.user.id, item: { collectionId: collection.id } },
-      select: {
-        participants: { select: { user: participantSelect.user, guest: participantSelect.guest }, orderBy: { position: "asc" } },
-      },
-      orderBy: newestFirst,
-    });
-    return latest ? latest.participants.map(toPerson) : null;
+    const where = { loggedById: context.user.id, item: { collectionId: collection.id } };
+    // The most recent is on the latest day: order that day's in the shared order.
+    const latestDay = await prisma.session.findFirst({ where, select: { occurredOn: true }, orderBy: { occurredOn: "desc" } });
+    if (!latestDay) return null;
+    const sameDay = await prisma.session.findMany({ where: { ...where, occurredOn: latestDay.occurredOn }, select: sessionSelect });
+    const [latest] = sameDay.map(toSession).sort(newestFirst);
+    return latest ? latest.participants.map((p) => p.person) : null;
   }),
 };

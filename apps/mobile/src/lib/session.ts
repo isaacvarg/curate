@@ -137,7 +137,8 @@ type Named = { id: string; name: string };
 // The Session as it will read once saved, shown while its save waits to be
 // sent: used Items in the Item's child order, Participants with their names
 // (a Guest's from `guests`, the logger's Guests). `revision` is the one the
-// edit started from (0 for a new Session).
+// edit started from (0 for a new Session), and `loggedAt` when it was first
+// logged (now, for a new Session).
 export function shownSessionOf(
   save: SessionSaveInput,
   {
@@ -146,7 +147,8 @@ export function shownSessionOf(
     logger,
     guests,
     revision,
-  }: { item: Named; children: readonly Named[]; logger: Named; guests: readonly Named[]; revision: number },
+    loggedAt,
+  }: { item: Named; children: readonly Named[]; logger: Named; guests: readonly Named[]; revision: number; loggedAt: string },
 ): Session {
   const used = new Set(save.usedItemIds);
   const guestName = (guestId: string) => guests.find((guest) => guest.id === guestId)?.name ?? "";
@@ -168,6 +170,7 @@ export function shownSessionOf(
       notes: p.notes.trim(),
     })),
     revision,
+    loggedAt,
   };
 }
 
