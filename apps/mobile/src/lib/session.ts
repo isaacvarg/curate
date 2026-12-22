@@ -23,13 +23,13 @@ export function parseSessionTime(time: string | null, day: Date): Date | null {
   return new Date(day.getFullYear(), day.getMonth(), day.getDate(), hours, minutes);
 }
 
-// The User logging the Session, and the id (made on the phone) they take part
-// under.
-export type Logger = { participantId: string; userId: string };
+// The logging User: the User who logs the Session (its logged-by User), and
+// the Participant id (made on the phone) they take part under.
+export type LoggingUser = { participantId: string; userId: string };
 
-// The logger taking part, with nothing recorded yet.
-export function loggerParticipant(logger: Logger): SessionParticipantInput {
-  return { id: logger.participantId, person: { type: "user", userId: logger.userId }, verdict: null, fields: {}, notes: "" };
+// The logging User taking part, with nothing recorded yet.
+export function loggingUserParticipant({ participantId, userId }: LoggingUser): SessionParticipantInput {
+  return { id: participantId, person: { type: "user", userId }, verdict: null, fields: {}, notes: "" };
 }
 
 // One of the User's Guests taking part, with nothing recorded yet unless
@@ -42,8 +42,8 @@ export function guestParticipant(
   return { id: participantId, person: { type: "guest", guestId }, verdict: null, fields: {}, notes: "", ...recorded };
 }
 
-// Whether the Participant is the logger.
-export function isLogger(participant: SessionParticipantInput, userId: string): boolean {
+// Whether the Participant is the logging User.
+export function isLoggingUser(participant: SessionParticipantInput, userId: string): boolean {
   return participant.person.type === "user" && participant.person.userId === userId;
 }
 
@@ -54,13 +54,13 @@ export function isLogger(participant: SessionParticipantInput, userId: string): 
 // when it couldn't be loaded. Other Users can't take part in this slice.
 export function startingParticipants(
   defaults: readonly ParticipantPerson[] | null,
-  logger: Logger,
+  loggingUser: LoggingUser,
   newId: () => string,
 ): SessionParticipantInput[] {
-  if (defaults === null) return [loggerParticipant(logger)];
+  if (defaults === null) return [loggingUserParticipant(loggingUser)];
   return defaults.flatMap((person) => {
     if (person.type === "guest") return [guestParticipant(newId(), person.id)];
-    return person.id === logger.userId ? [loggerParticipant(logger)] : [];
+    return person.id === loggingUser.userId ? [loggingUserParticipant(loggingUser)] : [];
   });
 }
 
@@ -71,13 +71,13 @@ export function guestIdsIn(draft: Pick<SessionDraft, "participants">): Set<strin
 
 // A new Session happens today, now, on the phone's clock, with the logger
 // taking part, so live logging is one tap.
-export function newSessionDraft(now: Date, logger: Logger): SessionDraft {
+export function newSessionDraft(now: Date, loggingUser: LoggingUser): SessionDraft {
   return {
     occurredOn: formatIsoDate(now),
     occurredAt: formatSessionTime(now),
     notes: "",
     usedItemIds: [],
-    participants: [loggerParticipant(logger)],
+    participants: [loggingUserParticipant(loggingUser)],
   };
 }
 

@@ -4,7 +4,7 @@ import {
   describeSessionCount,
   describeSessionIssues,
   guestParticipant,
-  loggerParticipant,
+  loggingUserParticipant,
   newSessionDraft,
   parseSessionTime,
   sessionDraftOf,
@@ -31,9 +31,9 @@ describe("newSessionDraft", () => {
   });
 });
 
-describe("loggerParticipant", () => {
+describe("loggingUserParticipant", () => {
   it("is the logger with nothing recorded yet", () => {
-    expect(loggerParticipant(me)).toEqual({
+    expect(loggingUserParticipant(me)).toEqual({
       id: me.participantId,
       person: { type: "user", userId: "me" },
       verdict: null,
@@ -62,7 +62,7 @@ describe("startingParticipants", () => {
   };
 
   it("is the logger alone when they've logged no Session in the Collection", () => {
-    expect(startingParticipants(null, me, ids())).toEqual([loggerParticipant(me)]);
+    expect(startingParticipants(null, me, ids())).toEqual([loggingUserParticipant(me)]);
   });
 
   it("is the people of the last Session, in order, each under a new id with nothing recorded", () => {
@@ -73,7 +73,7 @@ describe("startingParticipants", () => {
     ];
     expect(startingParticipants(defaults, me, ids())).toEqual([
       guestParticipant("new-1", "sam"),
-      loggerParticipant(me),
+      loggingUserParticipant(me),
       guestParticipant("new-2", "bea"),
     ]);
   });
@@ -90,7 +90,7 @@ describe("startingParticipants", () => {
 });
 
 describe("setParticipantValue", () => {
-  const participant = loggerParticipant(me);
+  const participant = loggingUserParticipant(me);
 
   it("sets a field's value", () => {
     expect(setParticipantValue(participant, "nose", ["oak"]).fields).toEqual({ nose: ["oak"] });
@@ -155,7 +155,7 @@ describe("sessionDraftOf and toSessionSave", () => {
 
   it("leaves out the values of fields the Item hides now, which the server keeps", () => {
     const draft = newSessionDraft(new Date(2026, 11, 19), me);
-    const participant = { ...loggerParticipant(me), fields: { fun: 5, smoke: 3 } };
+    const participant = { ...loggingUserParticipant(me), fields: { fun: 5, smoke: 3 } };
 
     const save = toSessionSave("s", "wingspan", { ...draft, participants: [participant] }, new Set(["fun"]));
 

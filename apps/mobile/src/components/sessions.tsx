@@ -32,8 +32,8 @@ import {
   formatSessionTime,
   guestIdsIn,
   guestParticipant,
-  isLogger,
-  loggerParticipant,
+  isLoggingUser,
+  loggingUserParticipant,
   parseSessionTime,
   type SessionDraft,
   shownSessionOf,
@@ -251,7 +251,7 @@ export function SessionEditor({
     }));
   const removeParticipant = (participantId: string) =>
     setDraft((current) => ({ ...current, participants: current.participants.filter((p) => p.id !== participantId) }));
-  const loggerTakesPart = draft.participants.some((p) => isLogger(p, userId));
+  const loggerTakesPart = draft.participants.some((p) => isLoggingUser(p, userId));
   const addGuest = (guestId: string) =>
     setDraft((current) => ({ ...current, participants: [...current.participants, guestParticipant(uuid.v4(), guestId)] }));
 
@@ -310,7 +310,7 @@ export function SessionEditor({
         {form ? (
           <>
             {draft.participants.map((participant) => {
-              const logger = isLogger(participant, userId);
+              const logger = isLoggingUser(participant, userId);
               const title = logger
                 ? "You"
                 : participant.person.type === "guest"
@@ -335,7 +335,7 @@ export function SessionEditor({
                   title="Add yourself"
                   onPress={() =>
                     update({
-                      participants: [...draft.participants, loggerParticipant({ participantId: uuid.v4(), userId })],
+                      participants: [...draft.participants, loggingUserParticipant({ participantId: uuid.v4(), userId })],
                     })
                   }
                 />
