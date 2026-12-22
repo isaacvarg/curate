@@ -1,9 +1,10 @@
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
+import { RenameField } from "@/components/manage";
 import { describeWhen } from "@/components/sessions";
 import { useSync, useSyncChanges } from "@/components/sync";
-import { Button, Card, EmptyText, ErrorText, Hint, Label, Loading, Screen, Text, TextField } from "@/components/ui";
+import { Button, Card, EmptyText, ErrorText, Hint, Label, Loading, Screen, Text } from "@/components/ui";
 import { describeChange, describeDiscard } from "@/lib/needs-attention";
 import { type Change, discardEffects, existingGuestOf, type ItemCreation, type Sync, waitingOn } from "@/lib/sync";
 import { spacing } from "@/theme";
@@ -104,20 +105,25 @@ function RefusedChange({ sync, change, changes }: { sync: Sync; change: Change; 
 function Rename({ sync, change }: { sync: Sync; change: Change }) {
   const input = change.mutation.input as ItemCreation | { guest: { name: string } };
   const name = "guest" in input ? input.guest.name : input.create.name;
-  const [draft, setDraft] = useState(name);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function save() {
+  async function save(draft: string) {
+    setSaving(true);
     const result = await sync.retry(change.id, { name: draft });
+    setSaving(false);
     setError(result.success ? null : result.message);
   }
 
   return (
-    <View style={{ gap: spacing.sm }}>
-      <TextField label="Name" value={draft} onChangeText={setDraft} autoCapitalize="words" />
-      <ErrorText>{error}</ErrorText>
-      <Button title="Save name and try again" onPress={() => void save()} disabled={draft.trim() === name} />
-    </View>
+    <RenameField
+      key={name}
+      name={name}
+      saving={saving}
+      error={error}
+      saveTitle="Save name and try again"
+      onSave={(draft) => void save(draft)}
+    />
   );
 }
 

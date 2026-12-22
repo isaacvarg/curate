@@ -3,18 +3,21 @@ import { View } from "react-native";
 import { Button, Card, ErrorText, Section, Text, TextField } from "@/components/ui";
 import { spacing } from "@/theme";
 
-// A name field with Save, for renaming a Collection or an Item. Key it by the
-// current name so the field resets once a rename lands.
+// A name field with Save, for renaming a Collection, an Item or a Guest, or a
+// refused new one before sending it again (`saveTitle` says what Save does).
+// Key it by the current name so the field resets once a rename lands.
 export function RenameField({
   name,
   saving,
   error,
   onSave,
+  saveTitle = "Save name",
 }: {
   name: string;
   saving: boolean;
   error: string | null;
   onSave: (name: string) => void;
+  saveTitle?: string;
 }) {
   const [draft, setDraft] = useState(name);
   const changed = draft.trim() !== name;
@@ -23,7 +26,7 @@ export function RenameField({
     <Section title="Name">
       <TextField accessibilityLabel="Name" placeholder="Name" value={draft} onChangeText={setDraft} />
       <ErrorText>{error}</ErrorText>
-      <Button title={saving ? "Saving…" : "Save name"} onPress={() => onSave(draft)} disabled={!changed || saving} />
+      <Button title={saving ? "Saving…" : saveTitle} onPress={() => onSave(draft)} disabled={!changed || saving} />
     </Section>
   );
 }
