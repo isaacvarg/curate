@@ -92,8 +92,9 @@ export function ItemValueSummary({
 
 // Adds an Item at `level`, by name: at the top Level without a parent, or as
 // a child of `parentId` at the Level below it, with `breadcrumb` its
-// ancestors (the parent's, then the parent). It's queued with an id made
-// here, so it shows at once and syncs when the phone is online.
+// ancestors (the parent's, then the parent). Its id is made here. Online, it
+// goes straight to the server and a refusal shows by the field; offline, it's
+// queued, shows at once and syncs when the phone is back online.
 export function AddItem({
   collectionId,
   level,
@@ -108,13 +109,16 @@ export function AddItem({
   const sync = useSync();
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
 
   async function add() {
     if (!sync) return;
+    setAdding(true);
     const result = await sync.createItem(
       { id: uuid.v4(), collectionId, levelId: level.id, parentId, name },
       { breadcrumb },
     );
+    setAdding(false);
     if (result.success) setName("");
     setError(result.success ? null : result.message);
   }
@@ -130,7 +134,7 @@ export function AddItem({
         }}
       />
       <ErrorText>{error}</ErrorText>
-      <Button title={`Add ${level.name}`} onPress={() => void add()} disabled={!sync} />
+      <Button title={adding ? "Adding…" : `Add ${level.name}`} onPress={() => void add()} disabled={!sync || adding} />
     </Section>
   );
 }

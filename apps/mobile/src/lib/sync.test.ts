@@ -102,15 +102,19 @@ function fakeServer() {
   return { client, sessions, items, guests, calls, state };
 }
 
-// The phone's connection, as TanStack's onlineManager reports it.
+// The phone's connection, as TanStack's onlineManager reports it: online
+// unless set otherwise.
 function fakeNetwork() {
   const listeners = new Set<(online: boolean) => void>();
+  let current = true;
   return {
+    isOnline: () => current,
     subscribe(listener: (online: boolean) => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     set(online: boolean) {
+      current = online;
       for (const listener of listeners) listener(online);
     },
   };
@@ -535,6 +539,72 @@ describe("Items and Guests created on the phone", () => {
     expect(itemShown(ids.porter, undefined, sync.changes())).toBeUndefined();
   });
 
+  it("adds an Item straight to the server when online, without queuing it", async () => {
+    const server = fakeServer();
+    const { sync, queryClient } = await open(server);
+    const listKey = orpc.item.list.queryKey({ input: { collectionId: "beers", parentId: cellar.id } });
+    queryClient.setQueryData(listKey, []);
+
+    expect(await sync.createItem(beerInput(ids.stout, "Basement Stout"), { breadcrumb: [cellar] })).toEqual({ success: true });
+
+    expect(server.calls).toEqual([`item.create ${ids.stout}`]);
+    expect(sync.changes()).toEqual([]);
+    expect(queryClient.getQueryData(listKey)).toEqual([
+      { id: ids.stout, name: "Basement Stout", levelId: "beer", parentId: cellar.id, overallRating: null, value: null },
+    ]);
+  });
+
+  it("says why the server refused an Item added online, without queuing it", async () => {
+    const server = fakeServer();
+    const { sync } = await open(server);
+    server.state.reject = (path) =>
+      path === "item.create"
+        ? new ORPCError("INVALID_STRUCTURE", { defined: true, status: 422, message: "An Item here needs a parent." })
+        : undefined;
+
+    expect(await sync.createItem(beerInput(ids.stout, "Basement Stout"), { breadcrumb: [cellar] })).toEqual({
+      success: false,
+      message: "This Item can't go here. Go back and try again.",
+    });
+    expect(sync.changes()).toEqual([]);
+
+    server.state.reject = () => new ORPCError("SERVICE_UNAVAILABLE", { status: 503 });
+    expect(await sync.createItem(beerInput(ids.stout, "Basement Stout"), { breadcrumb: [cellar] })).toEqual({
+      success: false,
+      message: "Couldn't add the Item. Try again.",
+    });
+    expect(sync.changes()).toEqual([]);
+  });
+
+  it("queues an Item added while the connection is down, even if the phone thought it was online", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const { sync } = await open(server);
+
+    expect(await sync.createItem(beerInput(ids.stout, "Basement Stout"), { breadcrumb: [cellar] })).toEqual({ success: true });
+
+    expect(sync.changes().map((c) => [c.mutation.recordId, c.status])).toEqual([[ids.stout, "pending"]]);
+  });
+
+  it("queues an Item under one still waiting to sync, behind it, even when online", async () => {
+    const server = fakeServer();
+    server.state.online = false;
+    const { sync, network } = await open(server);
+    network.set(false);
+    await sync.createItem({ ...beerInput(ids.stout, "Cellar"), parentId: undefined, levelId: "brewery" }, { breadcrumb: [] });
+    server.state.reject = (path) => (path === "item.create" ? new ORPCError("SERVICE_UNAVAILABLE", { status: 503 }) : undefined);
+    server.state.online = true;
+    network.set(true);
+    await sync.flush();
+
+    await sync.createItem({ ...beerInput(ids.porter, "Porter"), parentId: ids.stout }, { breadcrumb: [] });
+
+    expect(sync.changes().map((c) => c.mutation.recordId)).toEqual([ids.stout, ids.porter]);
+    server.state.reject = undefined;
+    await sync.flush();
+    expect(server.calls).toEqual([`item.create ${ids.stout}`, `item.create ${ids.porter}`]);
+  });
+
   it("refuses a new Item with no name on the phone, without queuing it", async () => {
     const server = fakeServer();
     const { sync } = await open(server);
@@ -547,13 +617,16 @@ describe("Items and Guests created on the phone", () => {
 
   it("sends a Session of an Item created on the phone only once the server has the Item", async () => {
     const server = fakeServer();
-    const { sync } = await open(server);
-    server.state.reject = (path) =>
-      path === "item.create" ? new ORPCError("SERVICE_UNAVAILABLE", { status: 503 }) : undefined;
+    server.state.online = false;
+    const { sync, network } = await open(server);
+    network.set(false);
 
     await sync.createItem(beerInput(ids.stout, "Basement Stout"), { breadcrumb: [cellar] });
     const save = saveInput("s1", { itemId: ids.stout });
     await sync.saveSession(save, { shown: shownOf(save), context });
+    server.state.online = true;
+    server.state.reject = (path) =>
+      path === "item.create" ? new ORPCError("SERVICE_UNAVAILABLE", { status: 503 }) : undefined;
     await sync.flush();
 
     expect(server.calls).toEqual([]);

@@ -18,6 +18,7 @@ import {
   itemCreateInputSchema,
   type ItemListEntry,
   type ItemSummary,
+  isConnectionFailure,
   type ParticipantPerson,
   type ParticipantPersonInput,
   participantPersonId,
@@ -98,6 +99,7 @@ export type ShownGuest = Guest & { sync?: EntryStatus };
 // Whether the phone is online, and a way to hear when that changes. TanStack
 // Query's onlineManager is one.
 export interface NetworkStatus {
+  isOnline(): boolean;
   subscribe(listener: (online: boolean) => void): () => void;
 }
 
@@ -228,9 +230,12 @@ export async function openSync({
       await outbox.enqueue({ kind: "session.delete", recordId: id, input: { id } });
       void outbox.flush();
     },
-    // Checks the new Item (a name, and where it goes) and, if it passes,
-    // queues its create and shows it at once under `breadcrumb`. It waits
-    // behind any queued create of its parent.
+    // Checks the new Item (a name, and where it goes) and, if it passes, adds
+    // it. Online, it goes straight to the server, and a refusal comes back as
+    // the message to show. Offline (or once the connection turns out to be
+    // down), or under a parent still waiting to sync, its create is queued
+    // behind any queued write of the parent, and it shows at once under
+    // `breadcrumb`.
     async createItem(
       create: ItemCreateInput & { id: string },
       { breadcrumb }: { breadcrumb: BreadcrumbEntry[] },
@@ -238,6 +243,16 @@ export async function openSync({
       const checked = itemCreateInputSchema.safeParse(create);
       if (!checked.success) return { success: false, message: checked.error.issues[0]?.message ?? failedTo["item.create"] };
       const parsed = { ...checked.data, id: create.id };
+      const parentWaits = changes.some((c) => c.mutation.recordId === parsed.parentId);
+      if (network.isOnline() && !parentWaits) {
+        try {
+          const item = await client.item.create(parsed);
+          void itemAcknowledged(parsed, item);
+          return { success: true };
+        } catch (error) {
+          if (!isConnectionFailure(error)) return { success: false, message: itemCreateError(error) };
+        }
+      }
       await outbox.enqueue({
         kind: "item.create",
         recordId: create.id,
@@ -321,6 +336,14 @@ export async function openSync({
 }
 
 export type Sync = Awaited<ReturnType<typeof openSync>>;
+
+// Why the server refused an Item added online, to show by the name field.
+function itemCreateError(error: unknown): string {
+  if (error instanceof ORPCError && error.defined && error.code === "INVALID_STRUCTURE") {
+    return "This Item can't go here. Go back and try again.";
+  }
+  return errorMessage(error, { fallback: failedTo["item.create"], badRequest: "Give it a name." });
+}
 
 // The records a Session save needs to exist: its Item, used Items and Guests.
 // A Guest's write is queued under its id.
