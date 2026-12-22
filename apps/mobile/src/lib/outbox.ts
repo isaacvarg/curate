@@ -35,8 +35,23 @@ export interface OutboxStorage {
   write(value: string): Promise<void>;
 }
 
-// The message is the reason shown to the user.
-export class PermanentRejection extends Error {}
+// What the server said about a refusal beyond its message: its typed error's
+// code and data, such as the Guest who already has a name.
+export interface RejectionDetails {
+  code: string;
+  data?: unknown;
+}
+
+// The message is the reason shown to the user. `details` are kept with the
+// parked entry, so the user can be offered a fix.
+export class PermanentRejection extends Error {
+  constructor(
+    message: string,
+    readonly details?: RejectionDetails,
+  ) {
+    super(message);
+  }
+}
 
 // pending: waiting to be sent. needs-attention: the server rejected it, see
 // `reason`. held: waiting on a record that a parked entry writes.
@@ -47,22 +62,26 @@ export interface OutboxEntry<Input = unknown> {
   mutation: Mutation<Input>;
   status: EntryStatus;
   reason?: string;
+  details?: RejectionDetails;
 }
 
 interface StoredEntry<Input> {
   id: number;
   mutation: Mutation<Input>;
   rejection?: string;
+  details?: RejectionDetails;
 }
 
 // Each entry's status, in queue order. An entry is held when a record it
 // writes or refers to is written by an earlier parked or held entry.
 function withStatus<Input>(entries: readonly StoredEntry<Input>[]): OutboxEntry<Input>[] {
   const blocked = new Set<string>();
-  return entries.map(({ id, mutation, rejection }) => {
+  return entries.map(({ id, mutation, rejection, details }) => {
     if (rejection !== undefined) {
       blocked.add(mutation.recordId);
-      return { id, mutation, status: "needs-attention", reason: rejection };
+      return details === undefined
+        ? { id, mutation, status: "needs-attention", reason: rejection }
+        : { id, mutation, status: "needs-attention", reason: rejection, details };
     }
     if ([mutation.recordId, ...(mutation.refs ?? [])].some((r) => blocked.has(r))) {
       blocked.add(mutation.recordId);
@@ -152,7 +171,8 @@ export async function openOutbox<Input>({
         await transport.send(entry.mutation);
       } catch (error) {
         if (error instanceof PermanentRejection) {
-          setEntries(entries.map((e) => (e.id === entry.id ? { ...e, rejection: error.message } : e)));
+          const { message: rejection, details } = error;
+          setEntries(entries.map((e) => (e.id === entry.id ? { ...e, rejection, ...(details && { details }) } : e)));
           await persist();
           continue;
         }
@@ -200,6 +220,28 @@ export async function openOutbox<Input>({
       await persist();
     },
     flush,
+    // Changes the queue in one step, once stored: the entries in `discard`
+    // go, and each in `replace` takes its new mutation, keeping its place. A
+    // replaced entry the server refused is tried again (call flush), and
+    // whatever it held is released. Ids no longer queued are ignored.
+    async revise({
+      discard = [],
+      replace = [],
+    }: {
+      discard?: readonly number[];
+      replace?: readonly { id: number; mutation: Mutation<Input> }[];
+    }) {
+      const gone = new Set(discard);
+      const edits = new Map(replace.map((r) => [r.id, r.mutation]));
+      setEntries(
+        entries.flatMap((e) => {
+          if (gone.has(e.id)) return [];
+          const mutation = edits.get(e.id);
+          return mutation ? [{ id: e.id, mutation }] : [e];
+        }),
+      );
+      await persist();
+    },
     // Everything not yet acknowledged, in queue order.
     entries(): readonly OutboxEntry<Input>[] {
       return withStatus(entries);

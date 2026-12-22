@@ -74,6 +74,7 @@ export default function RootLayout() {
               <Stack.Screen name="sessions/[id]" options={{ title: "Session" }} />
               <Stack.Screen name="guests/index" options={{ title: "Your Guests" }} />
               <Stack.Screen name="guests/[id]" options={{ title: "Guest" }} />
+              <Stack.Screen name="needs-attention" options={{ title: "Needs attention" }} />
             </Stack.Protected>
             <Stack.Protected guard={!signedIn}>
               <Stack.Screen name="sign-in" options={{ title: "Sign in" }} />

@@ -1,7 +1,8 @@
 import { onlineManager } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
 import Storage from "expo-sqlite/kv-store";
 import { createContext, type ReactNode, useContext, useEffect, useState, useSyncExternalStore } from "react";
-import { Hint } from "@/components/ui";
+import { Button, Hint } from "@/components/ui";
 import { api, queryClient } from "@/lib/api";
 import type { EntryStatus, OutboxStorage } from "@/lib/outbox";
 import { plural } from "@/lib/plural";
@@ -71,12 +72,25 @@ export function syncBadge(status: EntryStatus | undefined): string | undefined {
 }
 
 // "2 changes not yet synced", when any are waiting, and how many the server
-// refused.
+// refused, with the way to the screen that deals with those.
 export function SyncStatus() {
+  const router = useRouter();
   const { waiting, needsAttention } = syncCounts(useSyncChanges());
   if (waiting === 0 && needsAttention === 0) return null;
   const parts = [];
   if (waiting > 0) parts.push(`${waiting} ${plural(waiting)("change", "changes")} not yet synced`);
   if (needsAttention > 0) parts.push(`${needsAttention} ${plural(needsAttention)("needs", "need")} attention`);
-  return <Hint>{parts.join(" · ")}</Hint>;
+  return (
+    <>
+      <Hint>{parts.join(" · ")}</Hint>
+      {needsAttention > 0 ? (
+        <Button
+          variant="text"
+          title="Review what needs attention"
+          onPress={() => router.push("/needs-attention")}
+          style={{ alignSelf: "flex-start" }}
+        />
+      ) : null}
+    </>
+  );
 }
