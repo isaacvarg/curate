@@ -5,6 +5,7 @@ import { icon, radii, spacing, useTheme } from "@/theme";
 import { Text } from "./text";
 
 const rowHeight = 60; // DESIGN.md: list rows inside a card are at least 60pt tall
+const badgeHeight = 22; // DESIGN.md sync-status-badge height
 
 // One row of a list drawn as a single card: rows join with hairlines, and the first and last round
 // the card's corners, so a FlatList can render the card row by row. Wrap in <Link asChild> to
@@ -55,12 +56,12 @@ export function ListRow({
       <View style={{ flex: 1 }}>
         <Text variant="body">{title}</Text>
         {badge ? (
-          // DESIGN.md shared-field-badge: a pill, with a hairline so it shows on the row's surface.
+          // DESIGN.md sync-status-badge: a pill, with a hairline so it shows on the row's surface.
           <View
             style={{
               alignSelf: "flex-start",
               justifyContent: "center",
-              minHeight: 22,
+              minHeight: badgeHeight,
               paddingHorizontal: spacing.sm,
               borderRadius: radii.pill,
               borderWidth: 1,
