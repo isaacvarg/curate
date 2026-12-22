@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { RatingScale, SessionParticipantInput, SessionSaveInput, User } from "@repo/shared";
+import type { Expression, ItemSearchSort, RatingScale, SessionParticipantInput, SessionSaveInput, User } from "@repo/shared";
 import { describe, expect, it } from "vitest";
 import { createTestClient, createTestUser } from "./harness";
 
@@ -223,5 +223,115 @@ describe("item.search and item.list", () => {
     expect(listed.map((i) => i.value)).toEqual([{ unit: 0.5, display: 3 }]);
     const children = await client.item.list({ collectionId: collection.id, parentId: wingspan.id });
     expect(children.map((i) => i.value)).toEqual([{ unit: 0.5, display: 3 }]);
+  });
+});
+
+// Four Games on the default 1–5 Verdict, chosen so that every source ranks
+// them differently, with my friend Sam as a Guest:
+// - Wingspan: Overall 5; one Session, me 1 and Sam 3; its Expansion is rated 3.
+// - Azul: no Overall; Sessions on the 1st (me 2) and the 10th (me 4, Sam 5);
+//   its Expansion is rated 1.
+// - Catan: Overall 2, no Sessions, no Expansions.
+// - Root: nothing at all, so unrated under every source.
+async function gameNight() {
+  const { user, client, collection, game, expansionLevel, wingspan, european } = await boardGames();
+  const azul = await client.item.create({ collectionId: collection.id, levelId: game.id, name: "Azul" });
+  const catan = await client.item.create({ collectionId: collection.id, levelId: game.id, name: "Catan" });
+  await client.item.create({ collectionId: collection.id, levelId: game.id, name: "Root" });
+  const azulExpansion = await client.item.create({
+    collectionId: collection.id,
+    levelId: expansionLevel.id,
+    parentId: azul.id,
+    name: "Crystal Mosaic",
+  });
+  const sam = await client.guest.upsert({ id: randomUUID(), name: "Sam" });
+
+  await client.rating.setOverall({ itemId: wingspan.id, verdict: 5 });
+  await logSession(client, wingspan.id, { participants: [me(user, 1), guest(sam.id, 3)] });
+  await client.rating.setOverall({ itemId: european.id, verdict: 3 });
+  await logSession(client, azul.id, { occurredOn: "2026-12-01", participants: [me(user, 2)] });
+  await logSession(client, azul.id, { occurredOn: "2026-12-10", participants: [me(user, 4), guest(sam.id, 5)] });
+  await client.rating.setOverall({ itemId: azulExpansion.id, verdict: 1 });
+  await client.rating.setOverall({ itemId: catan.id, verdict: 2 });
+
+  const search = async (input: { filter?: Expression; sort?: ItemSearchSort }) =>
+    (await client.item.search({ collectionId: collection.id, levelId: game.id, ...input })).items.map((i) => i.name);
+  return { client, collection, game, search };
+}
+
+const valueAtLeast = (value: number | string): Expression => ({
+  version: 1,
+  root: {
+    type: "compare",
+    op: ">=",
+    left: { type: "itemValue" },
+    right: typeof value === "number" ? { type: "number", value } : { type: "text", value },
+  },
+});
+const unrated: Expression = { version: 1, root: { type: "isNotSet", operand: { type: "itemValue" } } };
+
+describe("item.search by the Item's value", () => {
+  it.each([
+    // Values (Wingspan, Azul, Catan): 5, 3, 2.
+    ["overallThenSessionAverage", ["Catan", "Azul", "Wingspan"], ["Wingspan", "Azul"]],
+    // 5, unrated, 2.
+    ["overall", ["Catan", "Wingspan"], ["Wingspan"]],
+    // 1, 3, unrated.
+    ["sessionAverage", ["Wingspan", "Azul"], ["Azul"]],
+    // 1, 4, unrated.
+    ["latestSession", ["Wingspan", "Azul"], ["Azul"]],
+    // 2, 3.67, unrated.
+    ["participantAverage", ["Wingspan", "Azul"], ["Azul"]],
+    // 3, 1, unrated.
+    ["childAverage", ["Azul", "Wingspan"], ["Wingspan"]],
+  ] as const)("%s: sorts by the value, unrated Items last either way, and filters on it", async (source, rated, atLeastThree) => {
+    const { client, collection, search } = await gameNight();
+    await client.collection.setItemValueSource({ id: collection.id, source });
+    const unratedNames = ["Wingspan", "Azul", "Catan", "Root"].filter((name) => !rated.includes(name as never));
+
+    expect(await search({ sort: { by: "value", direction: "asc" } })).toEqual([...rated, ...unratedNames]);
+    expect(await search({ sort: { by: "value", direction: "desc" } })).toEqual([...[...rated].reverse(), ...unratedNames]);
+    expect(await search({ filter: valueAtLeast(3) })).toEqual(atLeastThree);
+    expect(await search({ filter: unrated })).toEqual(unratedNames);
+  });
+
+  it("filters before sorting by the value", async () => {
+    const { search } = await gameNight();
+    expect(await search({ filter: valueAtLeast(2), sort: { by: "value", direction: "desc" } })).toEqual(["Wingspan", "Azul", "Catan"]);
+  });
+
+  it("sorts by the 0–1 value, so Items shown with the same label keep their order, and filters on the label shown", async () => {
+    const { user, client, collection, expansionLevel, wingspan } = await boardGames();
+    await client.level.updateVerdict({ id: expansionLevel.id, scale: moods });
+    const make = (name: string) =>
+      client.item.create({ collectionId: collection.id, levelId: expansionLevel.id, parentId: wingspan.id, name });
+    // All three show as "Brilliant": 0.75, 1 and 0.83.
+    const fair = await make("Fair");
+    const best = await make("Best");
+    const good = await make("Good");
+    await logSession(client, fair.id, { participants: [me(user, "Fun")] });
+    await logSession(client, fair.id, { participants: [me(user, "Brilliant")] });
+    await client.rating.setOverall({ itemId: best.id, verdict: "Brilliant" });
+    for (const verdict of ["Fun", "Brilliant", "Brilliant"]) await logSession(client, good.id, { participants: [me(user, verdict)] });
+    const search = async (input: { filter?: Expression; sort?: ItemSearchSort }) =>
+      (await client.item.search({ collectionId: collection.id, levelId: expansionLevel.id, ...input })).items.map((i) => i.name);
+
+    expect(await search({ sort: { by: "value", direction: "desc" } })).toEqual(["Best", "Good", "Fair", "European Expansion"]);
+    expect(await search({ filter: valueAtLeast("Brilliant") })).toEqual(["Fair", "Best", "Good"]);
+  });
+
+  it("rejects an Item value filter that doesn't fit the Overall Verdict's scale", async () => {
+    const { client, collection, game } = await gameNight();
+    await expect(
+      client.item.search({ collectionId: collection.id, levelId: game.id, filter: valueAtLeast(6) }),
+    ).rejects.toMatchObject({ code: "INVALID_FILTER" });
+  });
+
+  it("rejects the Item value in a field's condition", async () => {
+    const { client, game } = await gameNight();
+    const notes = await client.field.create({ levelId: game.id, name: "Notes", config: { type: "text" } });
+    await expect(client.field.setCondition({ id: notes.id, condition: valueAtLeast(3) })).rejects.toMatchObject({
+      code: "INVALID_CONDITION",
+    });
   });
 });

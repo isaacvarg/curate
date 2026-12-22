@@ -62,6 +62,7 @@ const wrap = (root: ExpressionNode): Expression => ({ version: 1, root });
 const attr = (fieldId: string) => ({ type: "attribute", fieldId }) as const;
 const rating = (fieldId: string) => ({ type: "rating", fieldId }) as const;
 const verdict = { type: "verdict" } as const;
+const itemValue = { type: "itemValue" } as const;
 const num = (value: number) => ({ type: "number", value }) as const;
 const text = (value: string) => ({ type: "text", value }) as const;
 const date = (value: string) => ({ type: "date", value }) as const;
@@ -69,7 +70,7 @@ const bool = (value: boolean) => ({ type: "boolean", value }) as const;
 const option = (optionId: string) => ({ type: "option", optionId }) as const;
 const options = (...optionIds: string[]) => ({ type: "options", optionIds }) as const;
 
-type Ref = ReturnType<typeof attr> | ReturnType<typeof rating> | typeof verdict;
+type Ref = ReturnType<typeof attr> | ReturnType<typeof rating> | typeof verdict | typeof itemValue;
 type Lit = ReturnType<typeof num> | ReturnType<typeof text> | ReturnType<typeof date> | ReturnType<typeof bool> | ReturnType<typeof option> | ReturnType<typeof options>;
 const cmp = (op: "=" | "!=" | "<" | "<=" | ">" | ">=", left: Ref, right: Lit): ExpressionNode => ({
   type: "compare",
@@ -124,6 +125,29 @@ describe("comparison", () => {
     expect(run(cmp(">=", rating("plot"), num(4)), rated)).toBe(true);
     expect(run(cmp(">", rating("plot"), num(4)), rated)).toBe(false);
     expect(run(cmp("=", verdict, num(5)), rated)).toBe(true);
+  });
+
+  it("compares the Item's value on the Verdict's scale, unrounded", () => {
+    const valued: ItemValues = { attributes: {}, ratings: {}, verdict: 2, itemValue: 3.7 };
+    expect(run(cmp(">=", itemValue, num(3)), valued)).toBe(true);
+    expect(run(cmp(">=", itemValue, num(4)), valued)).toBe(false);
+    expect(run(cmp("<", itemValue, num(4)), valued)).toBe(true);
+    expect(run(cmp("=", itemValue, num(4)), valued)).toBe(false);
+    expect(run(set(itemValue), valued)).toBe(true);
+  });
+
+  it("orders an Item's value on a label Verdict by the label's position", () => {
+    const labelLevel: ExpressionLevel = { fields: [], verdict: { name: "Overall", scale: { kind: "labels", labels: ["Meh", "Good", "Great"] } } };
+    const valued: ItemValues = { attributes: {}, ratings: {}, itemValue: "Good" };
+    expect(evaluateExpression(wrap(cmp(">", itemValue, text("Meh"))), valued, labelLevel)).toBe(true);
+    expect(evaluateExpression(wrap(cmp("=", itemValue, text("Good"))), valued, labelLevel)).toBe(true);
+    expect(evaluateExpression(wrap(cmp(">=", itemValue, text("Great"))), valued, labelLevel)).toBe(false);
+  });
+
+  it("treats an unrated Item's value as absent", () => {
+    expect(run(cmp(">=", itemValue, num(1)), none)).toBe(false);
+    expect(run(notSet(itemValue), none)).toBe(true);
+    expect(run(not(cmp(">=", itemValue, num(4))), none)).toBe(true);
   });
 
   it("never reads an Observation scale as a Rating, even given its value", () => {
@@ -349,6 +373,21 @@ describe("validation", () => {
       expect(reasons(withVerdict, "condition")).toEqual(["referenceNotAllowed"]);
       expect(reasons(wrap(not(anyOf(withRating.root))), "condition")).toEqual(["referenceNotAllowed"]);
       expect(reasons(wrap(set(verdict)), "condition")).toEqual(["referenceNotAllowed"]);
+    });
+
+    it("item value is valid in filters only", () => {
+      expect(validateExpression(wrap(cmp(">=", itemValue, num(4))), level, "filter").success).toBe(true);
+      expect(validateExpression(wrap(notSet(itemValue)), level, "filter").success).toBe(true);
+      expect(validateExpression(wrap(cmp(">=", itemValue, num(4))), level, "condition")).toEqual({
+        success: false,
+        issues: [{ path: ["root", "left"], reason: "referenceNotAllowed", referenceType: "itemValue", profile: "condition" }],
+      });
+      expect(reasons(wrap(not(set(itemValue))), "condition")).toEqual(["referenceNotAllowed"]);
+    });
+
+    it("checks an item value literal against the Verdict's scale and type", () => {
+      expect(reasons(wrap(cmp(">=", itemValue, num(6))), "filter")).toEqual(["outOfBounds"]);
+      expect(reasons(wrap(cmp(">=", itemValue, text("4"))), "filter")).toEqual(["typeMismatch"]);
     });
 
     it("filter accepts Attribute, Rating field and Verdict references", () => {
