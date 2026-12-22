@@ -152,11 +152,13 @@ export function conditionReferences(condition: Expression): ConditionReference[]
 const OPERATOR_TEXT: Record<CompareOperator, string> = { "=": "=", "!=": "≠", "<": "<", "<=": "≤", ">": ">", ">=": "≥" };
 
 function fieldFor(ref: Reference, fields: readonly Field[]): Field | undefined {
-  return ref.type === "verdict" ? undefined : fields.find((f) => f.id === ref.fieldId && f.kind === ref.type);
+  return ref.type === "verdict" || ref.type === "itemValue" ? undefined : fields.find((f) => f.id === ref.fieldId && f.kind === ref.type);
 }
 
 function referenceName(ref: Reference, fields: readonly Field[]): string {
-  return ref.type === "verdict" ? "Verdict" : (fieldFor(ref, fields)?.name ?? "a deleted field");
+  if (ref.type === "verdict") return "Verdict";
+  if (ref.type === "itemValue") return "Value";
+  return (fieldFor(ref, fields)?.name ?? "a deleted field");
 }
 
 function optionLabel(ref: Reference, optionId: string, fields: readonly Field[]): string {

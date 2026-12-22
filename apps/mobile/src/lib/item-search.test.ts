@@ -10,10 +10,11 @@ const fields: Field[] = [
 ];
 
 describe("sortChoices", () => {
-  it("offers name, the Verdict, then number and date Attributes in field order", () => {
+  it("offers name, the Verdict, the Item's value, then number and date Attributes in field order", () => {
     expect(sortChoices(fields, "Overall")).toEqual([
       { value: "name", label: "Name" },
       { value: "verdict", label: "Overall" },
+      { value: "value", label: "Value" },
       { value: "attribute:abv", label: "ABV" },
       { value: "attribute:brewed", label: "Brewed" },
     ]);
@@ -24,6 +25,7 @@ describe("sortFor", () => {
   it("turns a choice and a direction into the sort the API takes", () => {
     expect(sortFor("name", "asc")).toEqual({ by: "name", direction: "asc" });
     expect(sortFor("verdict", "desc")).toEqual({ by: "verdict", direction: "desc" });
+    expect(sortFor("value", "desc")).toEqual({ by: "value", direction: "desc" });
     expect(sortFor("attribute:abv", "desc")).toEqual({ by: "attribute", fieldId: "abv", direction: "desc" });
   });
 

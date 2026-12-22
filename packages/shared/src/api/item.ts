@@ -42,8 +42,10 @@ export const itemListInputSchema = z.object({
 });
 
 export const itemSearchSortSchema = z.object({
-  // Name, the caller's own Verdict, or a number or date Attribute (`fieldId`).
-  by: z.enum(["name", "verdict", "attribute"]),
+  // Name, the caller's own Verdict, the Item's value (its 0–1 value, from
+  // the Collection's Item value source), or a number or date Attribute
+  // (`fieldId`).
+  by: z.enum(["name", "verdict", "value", "attribute"]),
   fieldId: z.string().optional(),
   direction: z.enum(["asc", "desc"]).default("asc"),
 });
@@ -52,7 +54,8 @@ export const SEARCH_PAGE_SIZE_MAX = 100;
 
 // Items at one Level across the whole Collection, under every parent. The
 // filter is an Expression in the filter profile, checked on the server; it
-// reads the caller's own Rating field values and Verdict only.
+// reads the caller's own Rating field values and Verdict, and the Item's
+// value, never another User's opinions.
 export const itemSearchInputSchema = z.object({
   collectionId: z.string(),
   levelId: z.string(),

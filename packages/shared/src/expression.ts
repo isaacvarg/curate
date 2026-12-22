@@ -18,13 +18,20 @@ import type { Verdict } from "./verdict";
 // leaves hidden values out of ItemValues). An absent value makes every
 // comparison, membership and contains test false, and is-not-set true. `not`
 // inverts the result, so "not (ABV > 5)" matches an Item with no ABV.
+//
+// The *item value* reference reads the Item's value (the one its Collection's
+// Item value source picks) as it is shown: on the Level's Overall Verdict
+// scale, unrounded on a numeric scale, the nearest label on a label scale. So
+// it takes the same operators and literals as the Verdict. An unrated Item's
+// value is absent.
 
 export const EXPRESSION_FORMAT_VERSION = 1;
 
 export type Reference =
   | { type: "attribute"; fieldId: string }
   | { type: "rating"; fieldId: string }
-  | { type: "verdict" };
+  | { type: "verdict" }
+  | { type: "itemValue" };
 
 export type TextLiteral = { type: "text"; value: string };
 export type OptionsLiteral = { type: "options"; optionIds: string[] };
@@ -53,6 +60,7 @@ const referenceSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("attribute"), fieldId: z.string() }),
   z.object({ type: z.literal("rating"), fieldId: z.string() }),
   z.object({ type: z.literal("verdict") }),
+  z.object({ type: z.literal("itemValue") }),
 ]);
 
 const textLiteralSchema = z.object({ type: z.literal("text"), value: z.string() });
@@ -101,6 +109,9 @@ export type ItemValues = {
   attributes: Readonly<Record<string, FieldValue | undefined>>;
   ratings: Readonly<Record<string, RatingValue | undefined>>;
   verdict?: RatingValue;
+  // The Item's value on the Verdict's scale (ItemValue.display), or absent
+  // when it's unrated.
+  itemValue?: RatingValue;
 };
 
 // The Verdict is a Rating like any other, so it is read through a Field of
@@ -116,7 +127,9 @@ function verdictField(verdict: Verdict): RatingField {
 // read as an opinion.
 type ReadableField = AttributeField | RatingField;
 
-function findReadable(level: ExpressionLevel, ref: Exclude<Reference, { type: "verdict" }>): ReadableField | undefined {
+type FieldReference = Extract<Reference, { fieldId: string }>;
+
+function findReadable(level: ExpressionLevel, ref: FieldReference): ReadableField | undefined {
   return level.fields.find((f): f is ReadableField => f.id === ref.fieldId && f.kind === ref.type);
 }
 
@@ -128,6 +141,7 @@ type Resolved = { field: ReadableField | undefined; value: FieldValue | undefine
 
 function resolve(ref: Reference, item: ItemValues, level: ExpressionLevel): Resolved {
   if (ref.type === "verdict") return { field: verdictField(level.verdict), value: item.verdict };
+  if (ref.type === "itemValue") return { field: verdictField(level.verdict), value: item.itemValue };
   const field = findReadable(level, ref);
   const value = ref.type === "attribute" ? item.attributes[ref.fieldId] : item.ratings[ref.fieldId];
   return { field, value: field === undefined || isAbsent(value) ? undefined : value };
@@ -227,12 +241,13 @@ export function evaluateExpression(expression: Expression, item: ItemValues, lev
 
 // Which references a tree may hold. A condition decides whether a field
 // shows, from the Item's Attributes alone. A filter narrows a list of Items,
-// so it may also read the user's Rating fields and the Verdict.
+// so it may also read the user's Rating fields, the Verdict and the Item's
+// value.
 export type ExpressionProfile = "condition" | "filter";
 
 const ALLOWED_REFERENCES: Record<ExpressionProfile, readonly Reference["type"][]> = {
   condition: ["attribute"],
-  filter: ["attribute", "rating", "verdict"],
+  filter: ["attribute", "rating", "verdict", "itemValue"],
 };
 
 // What a reference holds or a literal gives, in the terms operators fit to.
@@ -320,7 +335,7 @@ function checkReference(
   if (!ALLOWED_REFERENCES[profile].includes(ref.type)) {
     return { issues: [{ path, reason: "referenceNotAllowed", referenceType: ref.type, profile }] };
   }
-  if (ref.type === "verdict") return { field: verdictField(level.verdict) };
+  if (ref.type === "verdict" || ref.type === "itemValue") return { field: verdictField(level.verdict) };
   const field = findReadable(level, ref);
   if (field === undefined) return { issues: [{ path, reason: "unknownField", fieldId: ref.fieldId }] };
   return { field };

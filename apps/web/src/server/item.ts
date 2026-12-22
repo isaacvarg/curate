@@ -70,8 +70,9 @@ type SearchErrors = Parameters<Parameters<typeof authed.item.search.handler>[0]>
 
 // Every search is computed from the same values the shared evaluator reads
 // (ADR 0002), so a filter can never disagree with a client that evaluates it:
-// load the Level's Items with their Attributes and the caller's own Rating
-// values, hide the values of hidden fields, evaluate, sort, then page.
+// load the Level's Items with their Attributes, the caller's own Rating
+// values and each Item's value, hide the values of hidden fields, evaluate,
+// sort, then page.
 async function searchItems(
   db: Prisma.TransactionClient,
   input: { collectionId: string; levelId: string; filter?: unknown; sort?: ItemSearchSort; limit: number; offset: number },
@@ -125,10 +126,12 @@ async function searchItems(
   const matches: { summary: ItemSearchEntry; key: SortKey }[] = [];
   for (const row of rows) {
     const [own] = row.overallRatings;
+    const value = itemValues.get(row.id) ?? null;
     const values: ItemValues = {
       attributes: Object.fromEntries(row.attributeValues.map((v) => [v.fieldId, v.value as FieldValue])),
       ratings: Object.fromEntries((own?.values ?? []).map((v) => [v.fieldId, (v.valueLabel ?? v.valueNumber) as RatingValue])),
       ...((own?.verdictLabel ?? own?.verdictNumber) != null ? { verdict: (own?.verdictLabel ?? own?.verdictNumber) as RatingValue } : {}),
+      ...(value !== null ? { itemValue: value.display } : {}),
     };
     // A value in a hidden field is as good as not entered.
     const visible = visibleValues(level, values);
@@ -137,6 +140,7 @@ async function searchItems(
     let key: SortKey;
     if (sort?.by === "name") key = row.name.toLowerCase();
     else if (sort?.by === "verdict") key = visible.verdict === undefined ? undefined : toUnitInterval(verdictScale, visible.verdict);
+    else if (sort?.by === "value") key = value?.unit;
     else if (sortField) {
       const value = visible.attributes[sortField.id];
       key = typeof value === "number" || typeof value === "string" ? value : undefined;
@@ -149,7 +153,7 @@ async function searchItems(
         parentId: row.parentId,
         overallRating: ownOverallVerdict(row.overallRatings),
         ...(stats.get(row.id) ?? noSessions),
-        value: itemValues.get(row.id) ?? null,
+        value,
       },
       key,
     });

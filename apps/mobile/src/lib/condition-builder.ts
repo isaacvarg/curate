@@ -43,7 +43,7 @@ export type SubjectKind =
   | "ratingLabels";
 
 export type Subject = {
-  // "attribute:<id>", "rating:<id>" or "verdict".
+  // "attribute:<id>", "rating:<id>", "verdict" or "itemValue".
   key: string;
   ref: Reference;
   name: string;
@@ -68,7 +68,7 @@ export type BuilderState = { mode: "allOf" | "anyOf"; rows: RowDraft[] };
 export const emptyRow: RowDraft = { subject: null, operator: null, value: "", optionIds: [] };
 
 function subjectKey(ref: Reference): string {
-  return ref.type === "verdict" ? "verdict" : `${ref.type}:${ref.fieldId}`;
+  return ref.type === "verdict" || ref.type === "itemValue" ? ref.type : `${ref.type}:${ref.fieldId}`;
 }
 
 function ratingSubject(ref: Reference, name: string, scale: { kind: "numeric" } | { kind: "labels"; labels: string[] }): Subject {
@@ -78,8 +78,9 @@ function ratingSubject(ref: Reference, name: string, scale: { kind: "numeric" } 
 }
 
 // What the builder can compare, for a condition (Attributes only) or a filter
-// (also Rating fields and the Verdict), in the Level's field order. An
-// Observation is never one: expressions don't read what was perceived.
+// (also Rating fields, the Verdict and the Item's value, which reads on the
+// Verdict's scale), in the Level's field order. An Observation is never one:
+// expressions don't read what was perceived.
 export function subjectsFor(level: ExpressionLevel, profile: ExpressionProfile): Subject[] {
   const subjects: Subject[] = [];
   for (const field of level.fields) {
@@ -99,7 +100,10 @@ export function subjectsFor(level: ExpressionLevel, profile: ExpressionProfile):
       options: "options" in config ? config.options : [],
     });
   }
-  if (profile === "filter") subjects.push(ratingSubject({ type: "verdict" }, level.verdict.name, level.verdict.scale));
+  if (profile === "filter") {
+    subjects.push(ratingSubject({ type: "verdict" }, level.verdict.name, level.verdict.scale));
+    subjects.push(ratingSubject({ type: "itemValue" }, "Value", level.verdict.scale));
+  }
   return subjects;
 }
 

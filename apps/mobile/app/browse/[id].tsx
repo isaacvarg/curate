@@ -26,7 +26,8 @@ const PAGE_SIZE = 50;
 
 // Browse one Level of a Collection: every Item at the Level, under every parent, narrowed by a
 // filter (the condition builder in the filter profile) and ordered by a sort. Rating and Verdict
-// filters and sorts always use the caller's own ratings.
+// filters and sorts always use the caller's own ratings; the Item's value follows the
+// Collection's Item value source.
 export default function BrowseLevel() {
   const { id, collectionId } = useLocalSearchParams<{ id: string; collectionId: string }>();
   const collection = useQuery(orpc.collection.get.queryOptions({ input: { id: collectionId } }));
