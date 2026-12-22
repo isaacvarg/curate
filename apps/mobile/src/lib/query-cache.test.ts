@@ -101,6 +101,9 @@ const server = () =>
     "session.listForItem": () => history,
   });
 
+// Apps still running, quit after each test.
+const running = new Set<{ quit(): Promise<void> }>();
+
 // Runs the app once: a fresh query client whose cache is persisted to `disk`
 // for `userId`, as the app's root layout does.
 async function launch(disk: CacheStorage, userId = "me") {
@@ -109,16 +112,19 @@ async function launch(disk: CacheStorage, userId = "me") {
   queryClient.mount();
   const [stop, restored] = persistQueryClient({ queryClient, ...cachePersistOptions({ storage: disk, userId, throttleTime: 0 }) });
   await restored;
-  return {
+  const app = {
     queryClient,
     // Lets the throttled save reach the disk, then kills the app.
     async quit() {
+      if (!running.delete(app)) return;
       await new Promise((resolve) => setTimeout(resolve, 20));
       stop();
       queryClient.unmount();
       queryClient.clear();
     },
   };
+  running.add(app);
+  return app;
 }
 
 // A screen showing `options`, mounted the way useQuery mounts: `result()` is what it renders.
@@ -128,7 +134,12 @@ function mount<T>(queryClient: QueryClient, options: { queryKey: DataTag<QueryKe
   return { result: (): QueryObserverResult<T> => observer.getCurrentResult() };
 }
 
-afterEach(() => onlineManager.setOnline(true));
+// An app left running would keep saving its cache in later tests, timing its
+// saves by a clock a later test may set back.
+afterEach(async () => {
+  await Promise.all([...running].map((app) => app.quit()));
+  onlineManager.setOnline(true);
+});
 
 describe("the phone's read cache", () => {
   it("shows a previously viewed Item, its Level fields and its Session history after a restart with the network off", async () => {
