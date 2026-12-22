@@ -1,5 +1,51 @@
-import type { ItemValue, ItemValueSource, RatingScale } from "@repo/shared";
+import {
+  type ItemValue,
+  type ItemValueInputs,
+  type ItemValueSession,
+  type ItemValueSource,
+  itemValue,
+  type RatingScale,
+  type Session,
+} from "@repo/shared";
+import type { Change } from "./sync";
 import { formatVerdict } from "./verdict";
+
+// Item `itemId`'s value for User `userId`, worked out with the shared
+// `itemValue` from what the server last sent (item.get's `valueInput`), with
+// the Session changes still waiting to sync applied on top: Sessions logged or
+// edited on the phone count, deleted ones don't. Its children's values are the
+// server's.
+export function itemValueShown(
+  itemId: string,
+  userId: string,
+  inputs: ItemValueInputs,
+  changes: readonly Change[],
+): ItemValue | null {
+  let sessions: ItemValueSession[] = inputs.sessions;
+  for (const { mutation } of changes) {
+    if (mutation.kind !== "session.save" && mutation.kind !== "session.delete") continue;
+    sessions = sessions.filter((s) => s.id !== mutation.recordId);
+    // Only the Item's own Sessions: where it was only used, no value reads them.
+    if (mutation.kind === "session.save" && mutation.input.shown.item.id === itemId) {
+      sessions = [...sessions, valueSessionOf(mutation.input.shown, userId)];
+    }
+  }
+  return itemValue(inputs.source, { ...inputs, sessions });
+}
+
+// A Session of the Item as the value reads it: who gave which Verdict.
+function valueSessionOf(session: Session, userId: string): ItemValueSession {
+  return {
+    id: session.id,
+    used: false,
+    occurredOn: session.occurredOn,
+    occurredAt: session.occurredAt,
+    loggedAt: session.loggedAt,
+    verdicts: session.participants.flatMap((p) =>
+      p.verdict === null ? [] : [{ mine: p.person.type === "user" && p.person.id === userId, verdict: p.verdict }],
+    ),
+  };
+}
 
 // An Item's value next to it, on its Level's Overall Verdict scale. A whole
 // step reads like a Verdict (stars on a star scale); an average between steps

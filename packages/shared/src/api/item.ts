@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { fieldSchema } from "../field";
-import { itemValueSchema } from "../item-value";
+import { itemValueInputsSchema, itemValueSchema } from "../item-value";
 import { clientIdSchema } from "./offline";
 import { overallRatingSchema, overallVerdictSchema } from "./rating";
 import { sessionStatsSchema } from "./session";
@@ -130,6 +130,9 @@ export const itemSchema = itemSummarySchema.extend(sessionStatsSchema.shape).ext
   // The Level's fields that apply to this Item, in order: the ones whose
   // conditions hold for its Attribute values. Values of the others stay stored.
   fields: z.array(fieldSchema),
+  // What `value` is worked out from, so the phone can work it out again with
+  // the Sessions it holds that the server doesn't have yet.
+  valueInput: itemValueInputsSchema,
 });
 
 export type ItemSummary = z.infer<typeof itemSummarySchema>;

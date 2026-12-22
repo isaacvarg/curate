@@ -8,6 +8,7 @@ import {
   type ItemSearchEntry,
   type ItemSearchSort,
   type ItemValues,
+  itemValue,
   type RatingValue,
   toUnitInterval,
   validateExpression,
@@ -20,7 +21,7 @@ import { findMemberCollection, findMemberItem, memberOf } from "./access";
 import { prisma } from "./db";
 import { authed } from "./orpc";
 import { attributeValuesOf, expressionLevelOf, type FieldRow, toField } from "./field";
-import { itemValuesOf } from "./item-value";
+import { itemValueInputsOf, itemValuesOf } from "./item-value";
 import { lockCollection, lockLevelForValueWrite, overallVerdictScaleOf } from "./level";
 import { ownOverallRating, ownOverallRatingSelect, ownOverallVerdict, ownOverallVerdictSelect, verdictOf } from "./rating";
 import { noSessions, sessionStatsOf } from "./session";
@@ -295,6 +296,7 @@ export const item = {
         // A hidden Rating field's value reads as absent, though it stays stored.
         const fields = visibleFields(level, { attributes, ratings: own?.fields ?? {} });
         const shown = new Set(fields.map((f) => f.id));
+        const valueInput = await itemValueInputsOf(tx, item.collectionId, item.id, context.user.id);
         return {
           ...item,
           overallRating: own && {
@@ -304,9 +306,10 @@ export const item = {
           breadcrumb: await breadcrumbOf(tx, item.parentId),
           childCount: _count.children,
           ...((await sessionStatsOf(tx, [item.id])).get(item.id) ?? noSessions),
-          value: (await itemValuesOf(tx, item.collectionId, [item.id], context.user.id)).get(item.id) ?? null,
+          value: itemValue(valueInput.source, valueInput),
           attributes,
           fields,
+          valueInput,
         };
       },
       { isolationLevel: "RepeatableRead" },

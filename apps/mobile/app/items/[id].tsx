@@ -8,8 +8,11 @@ import { AddItem, ItemList, ItemValueSummary, useShownItem } from "@/components/
 import { Button, ErrorText, Hint, Loading, Screen, Section, Text } from "@/components/ui";
 import { OverallRatingControl } from "@/components/overall-rating";
 import { SessionHistory } from "@/components/sessions";
+import { useSyncChanges } from "@/components/sync";
 import { orpc } from "@/lib/api";
 import type { ValueDraft } from "@/lib/attribute";
+import { authClient } from "@/lib/auth-client";
+import { itemValueShown } from "@/lib/item-value";
 import { isUnavailableOffline } from "@/lib/query-cache";
 import { visibleFieldsWithDrafts } from "@/lib/visibility";
 import { spacing } from "@/theme";
@@ -22,6 +25,8 @@ export default function ItemScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { item: shown, query: item } = useShownItem(id);
+  const userId = authClient.useSession().data?.user.id ?? "";
+  const changes = useSyncChanges();
   const synced = shown?.sync === undefined;
   const collectionId = shown?.collectionId;
   const collection = useQuery({
@@ -108,7 +113,8 @@ export default function ItemScreen() {
       </View>
       {level && synced && item.data ? (
         <ItemValueSummary
-          value={item.data.value}
+          // Counts the Sessions logged on the phone that haven't synced yet.
+          value={itemValueShown(id, userId, item.data.valueInput, changes)}
           scale={level.overallVerdict.scale}
           source={collection.data.itemValueSource}
         />

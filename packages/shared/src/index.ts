@@ -101,10 +101,14 @@ export { defaultVerdict, type Verdict } from "./verdict";
 export {
   defaultItemValueSource,
   type ItemValue,
+  type ItemValueChild,
   type ItemValueInput,
+  type ItemValueInputs,
+  itemValueInputsSchema,
   itemValue,
   itemValueSchema,
   type ItemValueSession,
+  itemValueSessionSchema,
   type ItemValueSource,
   itemValueSourceSchema,
 } from "./item-value";

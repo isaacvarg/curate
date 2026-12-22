@@ -1,6 +1,7 @@
 import {
   type ItemValue,
   type ItemValueInput,
+  type ItemValueInputs,
   type ItemValueSession,
   itemValue,
   type RatingValue,
@@ -18,12 +19,6 @@ type Node = { levelId: string; childIds: string[] };
 // The values of Items in one Collection for the viewing User, by the
 // Collection's Item value source, worked out with the shared `itemValue` from
 // the stored ratings. Items missing from the Collection are left out.
-//
-// Reads, per Item: the viewer's own Overall Verdict, and the Participant
-// Verdicts of the Item's own Sessions (everyone's: the shared function picks
-// the viewer's where the source wants only those). Sessions where an Item
-// was only used aren't read, since no value counts them. For childAverage,
-// the same for every descendant, one Level per query.
 export async function itemValuesOf(
   db: Db,
   collectionId: string,
@@ -32,7 +27,40 @@ export async function itemValuesOf(
 ): Promise<Map<string, ItemValue | null>> {
   const values = new Map<string, ItemValue | null>();
   if (itemIds.length === 0) return values;
+  const { source, found, inputOf } = await loadInputs(db, collectionId, itemIds, viewerId);
+  for (const id of found) values.set(id, itemValue(source, inputOf(id)));
+  return values;
+}
 
+// What one Item's value is worked out from (item.get's `valueInput`), with
+// its children's values already worked out, so the phone can work the value
+// out again with the Sessions it holds that the server doesn't have yet.
+export async function itemValueInputsOf(
+  db: Db,
+  collectionId: string,
+  itemId: string,
+  viewerId: string,
+): Promise<ItemValueInputs> {
+  const { source, inputOf, childIdsOf } = await loadInputs(db, collectionId, [itemId], viewerId);
+  const { children, ...input } = inputOf(itemId);
+  return {
+    source,
+    ...input,
+    // Only the average of child Items reads them.
+    children:
+      source === "childAverage" && children !== null
+        ? childIdsOf(itemId).map((id) => ({ value: itemValue(source, inputOf(id)) }))
+        : null,
+  };
+}
+
+// Reads, per Item: the viewer's own Overall Verdict, and the Participant
+// Verdicts of the Item's own Sessions (everyone's: the shared function picks
+// the viewer's where the source wants only those). Sessions where an Item
+// was only used aren't read, since no value counts them. For childAverage,
+// the same for every descendant, one Level per query. `found` are the
+// requested Items in the Collection.
+async function loadInputs(db: Db, collectionId: string, itemIds: string[], viewerId: string) {
   const collection = await db.collection.findUniqueOrThrow({
     where: { id: collectionId },
     select: { itemValueSource: true, levels: { orderBy: { position: "asc" } } },
@@ -80,6 +108,7 @@ export async function itemValuesOf(
         participants: {
           where: { OR: [{ verdictNumber: { not: null } }, { verdictLabel: { not: null } }] },
           select: { userId: true, verdictNumber: true, verdictLabel: true },
+          orderBy: { position: "asc" },
         },
       },
     });
@@ -114,6 +143,5 @@ export async function itemValuesOf(
     };
   }
 
-  for (const root of roots) values.set(root.id, itemValue(source, inputOf(root.id)));
-  return values;
+  return { source, found: roots.map((row) => row.id), inputOf, childIdsOf: (id: string) => nodes.get(id)?.childIds ?? [] };
 }

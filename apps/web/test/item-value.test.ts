@@ -194,6 +194,45 @@ describe("Item value through the procedures, by source", () => {
   });
 });
 
+describe("item.get's value inputs", () => {
+  it("gives what the Item's value is worked out from, for the phone to work it out again", async () => {
+    const { user, client, wingspan } = await boardGames();
+    await client.rating.setOverall({ itemId: wingspan.id, verdict: 4 });
+    const session = await logSession(client, wingspan.id, { participants: [me(user, 2)] });
+
+    expect((await client.item.get({ id: wingspan.id })).valueInput).toEqual({
+      source: "overallThenSessionAverage",
+      verdictScale: { kind: "numeric", min: 1, max: 5, step: 1 },
+      sessionVerdictScale: { kind: "numeric", min: 1, max: 5, step: 1 },
+      overallVerdict: 4,
+      sessions: [
+        {
+          id: session.id,
+          used: false,
+          occurredOn: "2026-12-19",
+          occurredAt: null,
+          loggedAt: session.loggedAt,
+          verdicts: [{ mine: true, verdict: 2 }],
+        },
+      ],
+      children: null,
+    });
+  });
+
+  it("gives the children's values already worked out, for the average of child Items", async () => {
+    const { client, collection, wingspan, european } = await boardGames();
+    await client.collection.setItemValueSource({ id: collection.id, source: "childAverage" });
+    await client.rating.setOverall({ itemId: european.id, verdict: 2 });
+
+    expect((await client.item.get({ id: wingspan.id })).valueInput).toMatchObject({
+      source: "childAverage",
+      children: [{ value: { unit: 0.25, display: 2 } }],
+    });
+    // The deepest Level has no children.
+    expect((await client.item.get({ id: european.id })).valueInput).toMatchObject({ children: null });
+  });
+});
+
 describe("item.search and item.list", () => {
   it("return each Item's value", async () => {
     const { user, client, collection, game, wingspan } = await boardGames();

@@ -89,8 +89,12 @@ export type ShownItemSummary = ItemListEntry & { sync?: EntryStatus };
 // An Item as shown: the server's, or one created on the phone that the
 // server doesn't have yet. That one has no Attributes, so its `fields` are
 // the Level's that show with none set, left for the screen to work out from
-// the Level's fields (undefined here).
-export type ShownItem = Omit<Item, "fields"> & { fields?: Field[]; sync?: EntryStatus };
+// the Level's fields (undefined here); and it's unrated, with no `valueInput`.
+export type ShownItem = Omit<Item, "fields" | "valueInput"> & {
+  fields?: Field[];
+  valueInput?: Item["valueInput"];
+  sync?: EntryStatus;
+};
 
 // A Guest as shown: the server's, or one made on the phone that the server
 // doesn't have yet.

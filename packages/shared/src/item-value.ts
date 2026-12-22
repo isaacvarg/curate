@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { compareSessions, type SessionMoment } from "./api/session";
-import { type RatingScale, type RatingValue, toUnitInterval } from "./rating-scale";
+import { type RatingScale, ratingScaleSchema, type RatingValue, toUnitInterval } from "./rating-scale";
 
 // Which value represents an Item, chosen per Collection (spec #5, FR-2.7).
 // - overallThenSessionAverage (default): my Overall Verdict, or else my
@@ -44,8 +44,13 @@ export type ItemValueInput = {
   overallVerdict: RatingValue | null;
   sessions: ItemValueSession[];
   // The child Items, or null at the deepest Level, where there can be none.
-  children: ItemValueInput[] | null;
+  children: ItemValueChild[] | null;
 };
+
+// A child Item: what its value is worked out from, or its value already
+// worked out the same way (null when unrated), as the server sends it with
+// one Item so the phone needn't have the whole subtree.
+export type ItemValueChild = ItemValueInput | { value: ItemValue | null };
 
 // `unit` is the 0–1 value (what sorting compares); `display` is the same value
 // on the Item's Overall Verdict scale: unrounded on a numeric scale, the
@@ -56,6 +61,33 @@ export const itemValueSchema = z.object({
 });
 
 export type ItemValue = z.infer<typeof itemValueSchema>;
+
+const ratingValueSchema = z.union([z.number(), z.string()]);
+
+export const itemValueSessionSchema = z.object({
+  id: z.string(),
+  used: z.boolean(),
+  occurredOn: z.string(),
+  occurredAt: z.string().nullable(),
+  loggedAt: z.string(),
+  verdicts: z.array(z.object({ mine: z.boolean(), verdict: ratingValueSchema })),
+});
+
+// What one Item's value is worked out from, as item.get gives it: its
+// Collection's source, and the `ItemValueInput` with its children's values
+// already worked out (null unless the source is the average of child Items).
+// The phone works the value out again from these with the Sessions it holds
+// that the server doesn't have yet.
+export const itemValueInputsSchema = z.object({
+  source: itemValueSourceSchema,
+  verdictScale: ratingScaleSchema,
+  sessionVerdictScale: ratingScaleSchema,
+  overallVerdict: ratingValueSchema.nullable(),
+  sessions: z.array(itemValueSessionSchema),
+  children: z.array(z.object({ value: itemValueSchema.nullable() })).nullable(),
+});
+
+export type ItemValueInputs = z.infer<typeof itemValueInputsSchema>;
 
 // The Item's value for the viewing User, or null when it's unrated.
 export function itemValue(source: ItemValueSource, item: ItemValueInput): ItemValue | null {
@@ -85,7 +117,9 @@ function unitValue(source: ItemValueSource, item: ItemValueInput): number | null
 // children, are valued the default way instead.
 function childAverage(item: ItemValueInput): number | null {
   if (item.children === null) return unitValue(defaultItemValueSource, item);
-  return average(item.children.map(childAverage).filter((unit) => unit !== null));
+  return average(
+    item.children.map((child) => ("value" in child ? (child.value?.unit ?? null) : childAverage(child))).filter((unit) => unit !== null),
+  );
 }
 
 function overall(item: ItemValueInput): number | null {

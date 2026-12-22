@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type ItemValueInput, type ItemValueSession, itemValue } from "./item-value";
+import { type ItemValueChild, type ItemValueInput, type ItemValueSession, itemValue } from "./item-value";
 import type { RatingScale } from "./rating-scale";
 
 const oneToFive: RatingScale = { kind: "numeric", min: 1, max: 5, step: 1 };
@@ -203,7 +203,7 @@ describe("itemValue, average of child Items", () => {
   function episode(overrides: Partial<ItemValueInput> = {}) {
     return item(overrides);
   }
-  function season(children: ItemValueInput[], overrides: Partial<ItemValueInput> = {}) {
+  function season(children: ItemValueChild[], overrides: Partial<ItemValueInput> = {}) {
     return item({ verdictScale: zeroToTen, sessionVerdictScale: zeroToTen, children, ...overrides });
   }
 
@@ -232,6 +232,13 @@ describe("itemValue, average of child Items", () => {
 
     expect(itemValue("childAverage", season([episode(), episode()], ownRatings))).toBeNull();
     expect(itemValue("childAverage", season([], ownRatings))).toBeNull();
+  });
+
+  it("takes children's values already worked out, as the server sends them for one Item", () => {
+    // 2 and 5 on 1–5 are 0.25 and 1; the unrated child is left out.
+    const s1 = season([{ value: { unit: 0.25, display: 2 } }, { value: null }, { value: { unit: 1, display: 5 } }]);
+
+    expect(itemValue("childAverage", s1)).toEqual({ unit: 0.625, display: 6.25 });
   });
 
   it("recurses, averaging each child's own average rather than every grandchild at once", () => {
