@@ -1,4 +1,5 @@
 import type { CollectionDeletePreview, FieldDeletePreview, ItemDeletePreview } from "@repo/shared";
+import { countSessions } from "./plural";
 
 function count(n: number, singular: string, plural: string) {
   return `${n} ${n === 1 ? singular : plural}`;
@@ -18,15 +19,30 @@ export function describeCollectionDelete({ itemCount, overallRatingCount }: Coll
   return `This also deletes ${items} and ${ratings(overallRatingCount)}.`;
 }
 
-// What the user reads before confirming an Item delete.
-export function describeItemDelete({ descendantCount, overallRatingCount }: ItemDeletePreview): string {
-  if (descendantCount === 0) {
-    if (overallRatingCount === 0) return "Nothing else is deleted with it.";
-    return `This also deletes ${ratings(overallRatingCount, " of it")}.`;
+// What the user reads before confirming an Item delete. With no children,
+// the Sessions and ratings named are the Item's own ("of it").
+export function describeItemDelete({ descendantCount, overallRatingCount, sessionCount }: ItemDeletePreview): string {
+  if (sessionCount === 0) {
+    if (descendantCount === 0) {
+      if (overallRatingCount === 0) return "Nothing else is deleted with it.";
+      return `This also deletes ${ratings(overallRatingCount, " of it")}.`;
+    }
+    const items = `${count(descendantCount, "Item", "Items")} inside it`;
+    if (overallRatingCount === 0) return `This also deletes ${items}.`;
+    return `This also deletes ${items} and ${ratings(overallRatingCount)}.`;
   }
-  const items = `${count(descendantCount, "Item", "Items")} inside it`;
-  if (overallRatingCount === 0) return `This also deletes ${items}.`;
-  return `This also deletes ${items} and ${ratings(overallRatingCount)}.`;
+  const parts = [
+    ...(descendantCount > 0 ? [`${count(descendantCount, "Item", "Items")} inside it`] : []),
+    countSessions(sessionCount),
+    ...(overallRatingCount > 0 ? [count(overallRatingCount, "Overall Rating", "Overall Ratings")] : []),
+  ];
+  const others = overallRatingCount > 0 ? "Sessions and ratings" : "Sessions";
+  return `This also deletes ${listed(parts)}${descendantCount === 0 ? " of it" : ""}, including other members' ${others}.`;
+}
+
+// "a", "a and b", "a, b and c".
+function listed(parts: readonly string[]): string {
+  return parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 }
 
 // What the user reads before confirming the delete of an Attribute, a Rating

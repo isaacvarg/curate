@@ -70,17 +70,19 @@ export const itemGetInputSchema = z.object({ id: z.string() });
 export const itemRenameInputSchema = z.object({ id: z.string(), name: itemNameSchema });
 
 // What deleting an Item would remove along with it: its descendants at every
-// Level below, and every Collection Member's Overall Ratings of the Item and
-// those descendants.
+// Level below, and every Collection Member's Overall Ratings and Sessions of
+// the Item and those descendants. (A parent's Session where one of them was
+// only used stays, without it.)
 export const itemDeletePreviewSchema = z.object({
   descendantCount: z.number().int(),
   overallRatingCount: z.number().int(),
+  sessionCount: z.number().int(),
 });
 
 export const itemDeleteInputSchema = z.object({
   id: z.string(),
-  // Needed only when the Item has children: set once the caller has seen the
-  // delete preview and confirmed the cascade.
+  // Needed only when the Item has children or Sessions: set once the caller
+  // has seen the delete preview and confirmed the cascade.
   confirmed: z.boolean().optional(),
 });
 

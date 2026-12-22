@@ -396,9 +396,9 @@ export const item = {
       await tx.$queryRaw`select id from item where id = ${found.id} for update`;
       if (!input.confirmed) {
         const preview = await deletePreviewOf(tx, found.id);
-        if (preview.descendantCount > 0) throw errors.CONFIRMATION_REQUIRED({ data: preview });
+        if (preview.descendantCount > 0 || preview.sessionCount > 0) throw errors.CONFIRMATION_REQUIRED({ data: preview });
       }
-      // Descendants and Overall Ratings cascade.
+      // Descendants, Overall Ratings and Sessions cascade.
       await tx.item.delete({ where: { id: found.id } });
     });
   }),
@@ -415,6 +415,8 @@ async function deletePreviewOf(db: Prisma.TransactionClient, itemId: string): Pr
     descendantIds.push(...parentIds);
   }
   // Every Collection Member's, since all of them go with the Items.
-  const overallRatingCount = await db.overallRating.count({ where: { itemId: { in: [itemId, ...descendantIds] } } });
-  return { descendantCount: descendantIds.length, overallRatingCount };
+  const itemIds = [itemId, ...descendantIds];
+  const overallRatingCount = await db.overallRating.count({ where: { itemId: { in: itemIds } } });
+  const sessionCount = await db.session.count({ where: { itemId: { in: itemIds } } });
+  return { descendantCount: descendantIds.length, overallRatingCount, sessionCount };
 }

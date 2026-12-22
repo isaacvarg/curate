@@ -411,9 +411,10 @@ export const contract = {
       .input(itemSetAttributesInputSchema)
       .output(attributeValuesSchema),
     deletePreview: authed.errors(itemNotFound).input(itemGetInputSchema).output(itemDeletePreviewSchema),
-    // An Item with no children is deleted straight away. One with children
-    // needs `confirmed`, so a whole Show can't be wiped by accident; then its
-    // descendants and every Collection Member's Overall Ratings go with it.
+    // An Item with no children and no Sessions is deleted straight away. One
+    // with either needs `confirmed`, so a whole Show or a history of Sessions
+    // can't be wiped by accident; then its descendants and every Collection
+    // Member's Overall Ratings and Sessions of them go with it.
     delete: authed
       .errors({ ...itemNotFound, ...confirmationRequired(itemDeletePreviewSchema) })
       .input(itemDeleteInputSchema)
